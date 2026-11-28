@@ -27,10 +27,17 @@ source = {
             "iconURL": f"https://raw.githubusercontent.com/{repo}/main/Resources/AppIcon.png",
             "tintColor": "#3FD8FF",
             "category": "entertainment",
+            # Older/other clients read these top-level fields instead of "versions"
+            "version": version,
+            "versionDate": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "versionDescription": notes,
+            "downloadURL": f"{base}/PlayLink.ipa",
+            "size": os.path.getsize(ipa_path),
             "versions": [
                 {
                     "version": version,
                     "buildVersion": build,
+                    "buildNumber": build,
                     "date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "localizedDescription": notes,
                     "downloadURL": f"{base}/PlayLink.ipa",
