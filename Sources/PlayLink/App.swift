@@ -4,16 +4,20 @@ import VideoToolbox
 
 @main
 struct PlayLinkApp: App {
+    init() {
+        _ = Engine.isReady
+    }
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            HomeView()
         }
     }
 }
 
-/// Phase 1: a system check that proves the toolchain, local network,
-/// controllers and Apple's frame gen / upscaling all work on this iPhone.
-struct ContentView: View {
+/// Checks that the engine, frame gen / upscaling, controllers and the
+/// local network all work on this iPhone.
+struct SystemCheckView: View {
     @AppStorage("consoleIP") private var consoleIP = ""
     @AppStorage("isPS5") private var isPS5 = true
     @State private var result: String?
@@ -21,7 +25,6 @@ struct ContentView: View {
     @State private var controllers: [String] = []
 
     var body: some View {
-        NavigationStack {
             List {
                 Section {
                     CheckRow(title: "Remote Play engine", ok: Engine.isReady)
@@ -87,8 +90,7 @@ struct ContentView: View {
                     Text("Find the IP on your console: Settings > Network > Connection Status. Remote Play must be on: Settings > System > Remote Play.")
                 }
             }
-            .navigationTitle("PlayLink")
-        }
+            .navigationTitle("System check")
         .onAppear(perform: refreshControllers)
         .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in refreshControllers() }
         .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in refreshControllers() }

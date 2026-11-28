@@ -16,6 +16,8 @@
 #include "chiaki/session.h"
 #include "chiaki/controller.h"
 
+#include "playlink_bridge.h"
+
 /// Number of core engine functions linked into the app (PlayLink link check).
 int playlink_engine_symbol_count(void);
 
