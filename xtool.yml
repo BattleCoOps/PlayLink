@@ -1,4 +1,3 @@
 version: 1
-# Change "yourname" to something unique to you (letters only), e.g. com.alexsmith.PlayLink
-bundleID: com.yourname.PlayLink
+bundleID: com.battlecoops.PlayLink
 infoPath: Info.plist
