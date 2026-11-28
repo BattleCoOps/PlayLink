@@ -38,9 +38,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest xtool/PlayLink.ipa \
-            --title "PlayLink (latest build)" \
-            --notes "Unsigned build of ${GITHUB_SHA::7}. Install with SideStore." \
-            --prerelease \
-            --target "$GITHUB_SHA"
+          set +e
+          notes="Unsigned build of ${GITHUB_SHA::7}. Install with SideStore."
+          if gh release view latest > /dev/null 2>&1; then
+            out=$(gh release upload latest xtool/PlayLink.ipa --clobber 2>&1 && \
+                  gh release edit latest --notes "$notes" 2>&1)
+          else
+            out=$(gh release create latest xtool/PlayLink.ipa \
+                  --title "PlayLink (latest build)" --notes "$notes" \
+                  --prerelease --target "$GITHUB_SHA" 2>&1)
+          fi
+          status=$?
+          echo "$out"
+          if [ $status -ne 0 ]; then
+            echo "::error title=Release publish failed::$(echo "$out" | tr '\n' ' ' | cut -c1-500)"
+          fi
+          exit $status
