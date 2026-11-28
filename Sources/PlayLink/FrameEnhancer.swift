@@ -76,9 +76,7 @@ final class FrameEnhancer: @unchecked Sendable {
             configuration = VTLowLatencyFrameInterpolationConfiguration(
                 frameWidth: width, frameHeight: height, numberOfInterpolatedFrames: 1)
         case .frameGenUpscale:
-            if let maxDim = VTLowLatencyFrameInterpolationConfiguration.maximumDimension(forSpatialScaleFactor: 2),
-               width <= maxDim && height <= maxDim,
-               let config = VTLowLatencyFrameInterpolationConfiguration(frameWidth: width, frameHeight: height, spatialScaleFactor: 2) {
+            if let config = VTLowLatencyFrameInterpolationConfiguration(frameWidth: width, frameHeight: height, spatialScaleFactor: 2) {
                 configuration = config
             } else {
                 LogStore.shared.add("Frame gen + upscale not available at \(width)x\(height); using frame gen only. Try 720p.", level: 2)
