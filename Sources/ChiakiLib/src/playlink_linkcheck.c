@@ -11,7 +11,8 @@
 
 int playlink_engine_symbol_count(void)
 {
-	const void *symbols[] = {
+	// volatile stops the optimizer from folding this away and dropping the references.
+	const void * volatile symbols[] = {
 		(const void *)chiaki_session_init,
 		(const void *)chiaki_session_start,
 		(const void *)chiaki_session_set_controller_state,
