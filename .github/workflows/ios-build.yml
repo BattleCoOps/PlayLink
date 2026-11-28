@@ -1,9 +1,12 @@
-name: iOS build check
+name: iOS build
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -16,21 +19,28 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Build for iPhone (compile check, no signing)
+      - name: Install xtool
         run: |
-          set +e
-          xcodebuild build \
-            -scheme PlayLink \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO > build.log 2>&1
-          status=$?
-          grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" build.log | sort -u
-          exit $status
+          brew install xtool-org/tap/xtool
+          xtool --help | head -n 3
 
-      - name: Upload build log
-        if: always()
+      - name: Build unsigned IPA
+        run: xtool dev build --ipa -c release
+
+      - name: Upload IPA (build artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
-          path: build.log
+          name: PlayLink-ipa
+          path: xtool/PlayLink.ipa
+
+      - name: Publish IPA to the "latest" release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest xtool/PlayLink.ipa \
+            --title "PlayLink (latest build)" \
+            --notes "Unsigned build of ${GITHUB_SHA::7}. Install with SideStore." \
+            --prerelease \
+            --target "$GITHUB_SHA"
