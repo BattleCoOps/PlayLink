@@ -24,6 +24,13 @@ jobs:
           brew install xtool-org/tap/xtool
           xtool --help | head -n 3
 
+      - name: Set version number
+        run: |
+          echo "APP_VERSION=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "APP_BUILD=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.${GITHUB_RUN_NUMBER}" Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${GITHUB_RUN_NUMBER}" Info.plist
+
       - name: Build unsigned IPA
         run: |
           set +e
@@ -43,18 +50,23 @@ jobs:
           name: PlayLink-ipa
           path: xtool/PlayLink.ipa
 
+      - name: Make SideStore source
+        run: |
+          notes="$(git log -1 --pretty=%s)"
+          python3 scripts/make_source.py xtool/PlayLink.ipa "$APP_VERSION" "$APP_BUILD" "$notes" source.json
+
       - name: Publish IPA to the "latest" release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          notes="Unsigned build of ${GITHUB_SHA::7}. Install with SideStore."
+          notes="PlayLink ${APP_VERSION} (unsigned build of ${GITHUB_SHA::7}). Install with SideStore."
           if gh release view latest > /dev/null 2>&1; then
-            out=$(gh release upload latest xtool/PlayLink.ipa --clobber 2>&1 && \
+            out=$(gh release upload latest xtool/PlayLink.ipa source.json --clobber 2>&1 && \
                   gh release edit latest --notes "$notes" 2>&1)
           else
-            out=$(gh release create latest xtool/PlayLink.ipa \
+            out=$(gh release create latest xtool/PlayLink.ipa source.json \
                   --title "PlayLink (latest build)" --notes "$notes" \
                   --prerelease --target "$GITHUB_SHA" 2>&1)
           fi
