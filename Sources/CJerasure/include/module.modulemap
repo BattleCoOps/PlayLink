@@ -1,0 +1,5 @@
+module CJerasure {
+    header "jerasure.h"
+    header "cauchy.h"
+    export *
+}

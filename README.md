@@ -14,14 +14,19 @@ PlayLink streams games from a PS5 or PS4 to an iPhone, with on-device frame gene
 
 ## Status
 
-Early development. The current build is a system-check app that verifies device capabilities, controller detection and console discovery.
+Early development. The current build is a system-check app that verifies device capabilities, controller detection and console discovery, and bundles the Remote Play engine.
 
 ## Built with
 
 - Swift / SwiftUI
 - Apple VideoToolbox (`VTFrameProcessor`) for frame generation and upscaling
 - [xtool](https://github.com/xtool-org/xtool) for building
-- Remote Play protocol support planned via [chiaki-ng](https://github.com/streetpea/chiaki-ng) (AGPL-3.0)
+- [chiaki-ng](https://github.com/streetpea/chiaki-ng) for the Remote Play protocol (AGPL-3.0)
+- [nanopb](https://github.com/nanopb/nanopb), [Jerasure](https://github.com/streetpea/jerasure), [GF-Complete](https://github.com/streetpea/gf-complete) and [Mbed TLS](https://github.com/Mbed-TLS/mbedtls)
+
+## License
+
+PlayLink is licensed under the GNU Affero General Public License v3.0, the same license as chiaki-ng. See `LICENSE`, and `ThirdPartyLicenses/` for bundled components.
 
 ## Disclaimer
 

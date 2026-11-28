@@ -1,0 +1,4 @@
+module CNanopb {
+    header "pb.h"
+    export *
+}

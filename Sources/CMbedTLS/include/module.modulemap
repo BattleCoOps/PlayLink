@@ -1,0 +1,5 @@
+module CMbedTLS {
+    header "mbedtls/ecdh.h"
+    header "mbedtls/ctr_drbg.h"
+    export *
+}

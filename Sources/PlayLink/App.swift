@@ -24,6 +24,17 @@ struct ContentView: View {
         NavigationStack {
             List {
                 Section {
+                    CheckRow(title: "Remote Play engine", ok: Engine.isReady)
+                    if !Engine.isReady {
+                        Text(Engine.initResult).font(.caption).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Engine")
+                } footer: {
+                    Text("chiaki-ng, the open-source Remote Play engine (home network streaming).")
+                }
+
+                Section {
                     CheckRow(title: "Frame generation", ok: Capabilities.frameInterpolation)
                     CheckRow(title: "Upscaling (super resolution)", ok: Capabilities.superResolution)
                 } header: {

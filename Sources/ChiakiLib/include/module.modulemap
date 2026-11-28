@@ -1,0 +1,4 @@
+module ChiakiLib {
+    header "ChiakiLib.h"
+    export *
+}
