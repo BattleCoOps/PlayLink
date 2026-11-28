@@ -28,11 +28,15 @@ final class StreamSession: ObservableObject {
     private var statsTimer: Timer?
     nonisolated(unsafe) private let audio = AudioPlayer()
     nonisolated(unsafe) private var firstFrame = true
-    private let controller = ControllerInput()
+    private let controller: ControllerInput
+    nonisolated(unsafe) private let rumble: ControllerRumble
     private var retainedContext: Unmanaged<StreamSession>?
 
     init(console: Console) {
         self.console = console
+        let rumble = ControllerRumble()
+        self.rumble = rumble
+        controller = ControllerInput(rumble: rumble)
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = UIColor.black.cgColor
     }
@@ -209,7 +213,11 @@ final class StreamSession: ObservableObject {
         audio.play(packet: buffer)
     }
 
-    nonisolated fileprivate func handleEvent(type: Int32, code: Int32, text: String?) {
+    nonisolated fileprivate func handleEvent(type: Int32, code: Int32, text: String?, a: UInt8, b: UInt8) {
+        if UInt32(type) == CHIAKI_EVENT_RUMBLE.rawValue {
+            rumble.set(left: a, right: b)
+            return
+        }
         Task { @MainActor in
             switch UInt32(type) {
             case CHIAKI_EVENT_CONNECTED.rawValue:
@@ -249,7 +257,7 @@ private let streamAudioFrameCallback: PLAudioFrameCb = { buf, size, user in
     s.handleAudio(UnsafeBufferPointer(start: buf, count: size))
 }
 
-private let streamEventCallback: PLEventCb = { type, code, text, _, _, user in
+private let streamEventCallback: PLEventCb = { type, code, text, a, b, user in
     let message = text.map { String(cString: $0) }
-    session(from: user)?.handleEvent(type: type, code: code, text: message)
+    session(from: user)?.handleEvent(type: type, code: code, text: message, a: a, b: b)
 }

@@ -7,6 +7,11 @@ final class ControllerInput {
     var onChange: ((UInt32, UInt8, UInt8, Int16, Int16, Int16, Int16) -> Void)?
     private var observers: [NSObjectProtocol] = []
     private weak var gamepad: GCExtendedGamepad?
+    let rumble: ControllerRumble
+
+    init(rumble: ControllerRumble) {
+        self.rumble = rumble
+    }
 
     func start() {
         GCController.shouldMonitorBackgroundEvents = false
@@ -22,6 +27,7 @@ final class ControllerInput {
     }
 
     func stop() {
+        rumble.detach()
         gamepad?.valueChangedHandler = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
@@ -36,6 +42,7 @@ final class ControllerInput {
         guard let pad = controller?.extendedGamepad else { return }
         gamepad?.valueChangedHandler = nil
         gamepad = pad
+        rumble.attach(controller)
         LogStore.shared.add("Controller: \(controller?.vendorName ?? "unknown")")
         pad.valueChangedHandler = { [weak self] pad, _ in
             self?.send(pad)
