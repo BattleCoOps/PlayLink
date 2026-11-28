@@ -104,6 +104,18 @@ struct SettingsView: View {
                 Text("HEVC looks better at the same bitrate (PS5 only). Lower the bitrate if the picture stutters.")
             }
 
+            Section {
+                Toggle("Frame generation (2x)", isOn: $store.settings.frameGeneration)
+                    .disabled(!Capabilities.frameInterpolation)
+                Toggle("Upscaling (2x)", isOn: $store.settings.upscaling)
+                    .disabled(!Capabilities.superResolution && !Capabilities.frameInterpolation)
+                Toggle("Show frame rate", isOn: $store.settings.showStats)
+            } header: {
+                Text("Enhancements")
+            } footer: {
+                Text("Frame generation turns 60 fps into 120 fps on ProMotion screens. It adds about half a frame of delay. Upscaling doubles the resolution on your iPhone; with both on, 720p works best.")
+            }
+
             Section("PSN account") {
                 if let id = store.accountIDBase64 {
                     LabeledContent("Account ID", value: id)

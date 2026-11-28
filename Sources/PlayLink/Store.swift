@@ -32,6 +32,22 @@ struct StreamSettings: Codable, Equatable {
     var codec: Codec = .hevc
     /// kbps; 0 = console default for the resolution
     var bitrate: Int = 0
+    var frameGeneration = false
+    var upscaling = false
+    var showStats = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        resolution = try c.decodeIfPresent(Resolution.self, forKey: .resolution) ?? .p1080
+        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
+        codec = try c.decodeIfPresent(Codec.self, forKey: .codec) ?? .hevc
+        bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate) ?? 0
+        frameGeneration = try c.decodeIfPresent(Bool.self, forKey: .frameGeneration) ?? false
+        upscaling = try c.decodeIfPresent(Bool.self, forKey: .upscaling) ?? false
+        showStats = try c.decodeIfPresent(Bool.self, forKey: .showStats) ?? true
+    }
 }
 
 /// App data saved on the device.

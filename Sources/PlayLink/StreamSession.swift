@@ -16,6 +16,7 @@ final class StreamSession: ObservableObject {
     @Published var status: Status = .connecting
     @Published var needsLoginPIN = false
     @Published var controllerName: String?
+    @Published var stats = ""
 
     let console: Console
     let displayLayer = AVSampleBufferDisplayLayer()
@@ -23,6 +24,8 @@ final class StreamSession: ObservableObject {
     // Touched from chiaki's threads.
     nonisolated(unsafe) private var session: OpaquePointer?
     nonisolated(unsafe) private var decoder: VideoDecoder?
+    nonisolated(unsafe) private var enhancer: FrameEnhancer?
+    private var statsTimer: Timer?
     nonisolated(unsafe) private let audio = AudioPlayer()
     nonisolated(unsafe) private var firstFrame = true
     private let controller = ControllerInput()
@@ -44,14 +47,38 @@ final class StreamSession: ObservableObject {
 
         let hevc = console.ps5 && settings.codec == .hevc
         let decoder = VideoDecoder(hevc: hevc)
+        let enhancer = FrameEnhancer(mode: .init(frameGen: settings.frameGeneration, upscale: settings.upscaling))
         let layer = displayLayer
-        decoder.onFrame = { pixelBuffer in
-            guard let sample = FrameWrapper.sampleBuffer(for: pixelBuffer) else { return }
+
+        // Show frames on a host-clock timebase so generated frames can be paced between real ones.
+        var timebase: CMTimebase?
+        CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault, sourceClock: CMClockGetHostTimeClock(), timebaseOut: &timebase)
+        if let timebase {
+            CMTimebaseSetTime(timebase, time: FrameEnhancer.hostNow())
+            CMTimebaseSetRate(timebase, rate: 1.0)
+            layer.controlTimebase = timebase
+        }
+
+        enhancer.output = { pixelBuffer, time in
+            guard let sample = FrameWrapper.sampleBuffer(for: pixelBuffer, at: time) else { return }
             let renderer = layer.sampleBufferRenderer
             if renderer.status == .failed { renderer.flush() }
             renderer.enqueue(sample)
         }
+        decoder.outputAttributes = { width, height in
+            enhancer.prepare(width: width, height: height)
+        }
+        decoder.onFrame = { pixelBuffer in
+            enhancer.submit(pixelBuffer)
+        }
         self.decoder = decoder
+        self.enhancer = enhancer
+
+        if settings.showStats {
+            statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.updateStats() }
+            }
+        }
 
         LogStore.shared.add("Connecting to \(console.name) at \(console.host) (\(settings.resolution.label) \(settings.fps)fps \(hevc ? "HEVC" : "H.264"))")
 
@@ -122,12 +149,25 @@ final class StreamSession: ObservableObject {
         }
     }
 
+    private func updateStats() {
+        guard let enhancer else { return }
+        let counts = enhancer.takeCounts()
+        guard status == .streaming else { return }
+        if enhancer.activeMode == .off {
+            stats = "\(counts.input) fps"
+        } else {
+            stats = "\(counts.input) → \(counts.output) fps · \(enhancer.activeMode.label)"
+        }
+    }
+
     func submitLoginPIN(_ pin: String) {
         needsLoginPIN = false
         if let session { pl_session_set_login_pin(session, pin) }
     }
 
     func stop() {
+        statsTimer?.invalidate()
+        statsTimer = nil
         controller.stop()
         UIApplication.shared.isIdleTimerDisabled = false
         audio.stop()
@@ -137,10 +177,13 @@ final class StreamSession: ObservableObject {
         retainedContext = nil
         let decoder = self.decoder
         self.decoder = nil
+        let enhancer = self.enhancer
+        self.enhancer = nil
         // Freeing joins chiaki's thread, so do it off the main thread.
         DispatchQueue.global(qos: .userInitiated).async {
             pl_session_free(session)
             decoder?.invalidate()
+            enhancer?.stop()
             context?.release()
         }
         if case .ended = status {} else { status = .ended("Stopped") }

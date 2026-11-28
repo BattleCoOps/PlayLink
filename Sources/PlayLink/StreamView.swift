@@ -26,6 +26,24 @@ struct StreamView: View {
                 statusOverlay
             }
 
+            if !session.stats.isEmpty {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Text(session.stats)
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(.black.opacity(0.5), in: Capsule())
+                    }
+                    Spacer()
+                }
+                .padding(.top, showControls ? 56 : 8)
+                .padding(.trailing, 12)
+                .allowsHitTesting(false)
+            }
+
             if showControls {
                 VStack {
                     HStack {

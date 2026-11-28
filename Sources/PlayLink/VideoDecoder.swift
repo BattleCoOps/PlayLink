@@ -7,6 +7,10 @@ import VideoToolbox
 final class VideoDecoder: @unchecked Sendable {
     /// Called with every decoded frame (on the decode queue). Phase 4 hooks frame gen / upscaling here.
     var onFrame: ((CVPixelBuffer) -> Void)?
+    /// Asked for the decoder's output pixel buffer attributes once the stream size is known.
+    var outputAttributes: ((Int, Int) -> [String: Any]?)?
+    private var preparedSize: (Int, Int)?
+    private var customAttributes: [String: Any]?
 
     private let hevc: Bool
     private var formatDescription: CMVideoFormatDescription?
@@ -112,11 +116,20 @@ final class VideoDecoder: @unchecked Sendable {
     }
 
     private func makeSession(_ format: CMVideoFormatDescription) -> Bool {
-        let attributes: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as [CFString: Any],
-            kCVPixelBufferMetalCompatibilityKey: true,
+        var attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
+            kCVPixelBufferMetalCompatibilityKey as String: true,
         ]
+        let dims = CMVideoFormatDescriptionGetDimensions(format)
+        let size = (Int(dims.width), Int(dims.height))
+        if preparedSize == nil || preparedSize! != size {
+            preparedSize = size
+            customAttributes = outputAttributes?(size.0, size.1)
+        }
+        if let customAttributes {
+            attributes.merge(customAttributes) { _, new in new }
+        }
         var newSession: VTDecompressionSession?
         let status = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault, formatDescription: format, decoderSpecification: nil,
@@ -199,20 +212,22 @@ final class VideoDecoder: @unchecked Sendable {
     }
 }
 
-/// Wraps decoded frames so an AVSampleBufferDisplayLayer can show them immediately.
+/// Wraps frames for an AVSampleBufferDisplayLayer. With a time, the frame is shown at
+/// that host time (the layer uses a host-clock timebase); without one, immediately.
 enum FrameWrapper {
-    static func sampleBuffer(for pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {
+    static func sampleBuffer(for pixelBuffer: CVPixelBuffer, at time: CMTime? = nil) -> CMSampleBuffer? {
         var format: CMVideoFormatDescription?
         guard CMVideoFormatDescriptionCreateForImageBuffer(
             allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer, formatDescriptionOut: &format) == noErr,
               let format else { return nil }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time ?? .zero, decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(
             allocator: kCFAllocatorDefault, imageBuffer: pixelBuffer, formatDescription: format,
             sampleTiming: &timing, sampleBufferOut: &sample) == noErr,
               let sample else { return nil }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
+        if time == nil,
+           let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
            CFArrayGetCount(attachments) > 0 {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(dict,

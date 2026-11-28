@@ -7,7 +7,7 @@ let quiet: [CSetting] = [.unsafeFlags(["-w"])]
 let package = Package(
     name: "PlayLink",
     platforms: [
-        .iOS(.v18),
+        .iOS("26.0"),
     ],
     products: [
         .library(name: "PlayLink", targets: ["PlayLink"]),

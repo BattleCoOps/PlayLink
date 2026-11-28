@@ -6,6 +6,8 @@
 	<string>PlayLink</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PlayLink connects to your PlayStation on your home network for Remote Play.</string>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
 	<key>UISupportedInterfaceOrientations</key>
