@@ -14,7 +14,7 @@ PlayLink streams games from a PS5 or PS4 to an iPhone, with on-device frame gene
 
 ## Status
 
-Early development. The current build is a system-check app that verifies device capabilities, controller detection and console discovery, and bundles the Remote Play engine.
+Early development. Pairing, home-network streaming (video, audio, controller) and wake from rest mode are implemented and in testing. Frame generation, upscaling and internet play are next.
 
 ## Built with
 
