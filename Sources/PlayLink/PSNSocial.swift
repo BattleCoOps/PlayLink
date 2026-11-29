@@ -159,8 +159,12 @@ struct PSNMessage: Identifiable, Equatable {
     var kind: Kind = .text
     /// Attachment stored on PSN (download with PSNClient.resource).
     var resourceID: String?
+    /// Media-gallery item (clips and screenshots shared from a console). Look up with PSNClient.mediaLinks.
+    var ugcID: String?
     /// Direct link to the attachment, when PSN provides one (e.g. stickers).
     var mediaURL: URL?
+    /// Preview image for video clips, when PSN provides one.
+    var posterURL: URL?
 
     /// Short text for chat lists.
     var preview: String {
@@ -438,15 +442,68 @@ actor PSNClient {
                                  date: Date(timeIntervalSince1970: millis / 1000),
                                  kind: kind)
         if kind != .text {
-            message.resourceID = findValue(in: detail, where: { $0.lowercased() == "resourceid" })
-            message.mediaURL = findValue(in: detail, where: { $0.lowercased().contains("url") })
-                .flatMap(URL.init(string:))
-                .flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
-            if message.resourceID == nil && message.mediaURL == nil {
+            // Each kind keeps its details under its own key, e.g. videoMessageDetail.ugcId,
+            // imageMessageDetail.resourceId and stickerMessageDetail.imageUrl.
+            let all = detail as? [String: Any]
+            let specificKey: String? = {
+                switch kind {
+                case .image: return "imageMessageDetail"
+                case .video: return "videoMessageDetail"
+                case .sticker: return "stickerMessageDetail"
+                case .voice: return all?.keys.first { $0.lowercased().contains("audio") || $0.lowercased().contains("voice") }
+                default: return nil
+                }
+            }()
+            let scope: Any? = specificKey.flatMap { all?[$0] } ?? detail
+            message.resourceID = findValue(in: scope, where: { $0.lowercased() == "resourceid" })
+            message.ugcID = findValue(in: scope, where: { $0.lowercased() == "ugcid" })
+            let links = urls(in: scope)
+            switch kind {
+            case .video:
+                message.mediaURL = pick(links, prefer: ["downloadurl", "videourl"], containing: ["video", "download", "movie", "stream", "mp4", "m3u8"])
+                message.posterURL = pick(links, prefer: ["thumbnailurl", "screenshoturl"], containing: ["thumbnail", "screenshot", "preview", "poster", "image"])
+            case .voice:
+                message.mediaURL = pick(links, prefer: ["downloadurl", "audiourl"], containing: ["audio", "voice", "download", "sound"])
+            default:
+                message.mediaURL = pick(links, prefer: ["imageurl", "screenshoturl", "downloadurl"], containing: ["image", "screenshot", "download"])
+            }
+            if message.resourceID == nil && message.mediaURL == nil && message.ugcID == nil {
                 logUnknown(type: type, detail: detail)
             }
         }
         return message
+    }
+
+    /// Every web link in an attachment's details, with the (lowercased) name of the field holding it.
+    static func urls(in object: Any?) -> [(key: String, url: URL)] {
+        var found: [(key: String, url: URL)] = []
+        func walk(_ value: Any?, key: String) {
+            if let dict = value as? [String: Any] {
+                for (k, v) in dict.sorted(by: { $0.key < $1.key }) { walk(v, key: k.lowercased()) }
+            } else if let array = value as? [Any] {
+                for v in array { walk(v, key: key) }
+            } else if let text = value as? String, let url = URL(string: text),
+                      let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+                found.append((key, url))
+            }
+        }
+        walk(object, key: "")
+        return found
+    }
+
+    /// Chooses the most suitable link: an exact field name first, then a field or file name containing a hint.
+    /// Never picks sticker manifests.
+    static func pick(_ links: [(key: String, url: URL)], prefer exact: [String], containing hints: [String]) -> URL? {
+        let usable = links.filter { !$0.key.contains("manifest") }
+        for name in exact {
+            if let match = usable.first(where: { $0.key == name }) { return match.url }
+        }
+        for hint in hints {
+            if let match = usable.first(where: { $0.key.contains(hint) || $0.url.pathExtension.lowercased() == hint }) {
+                return match.url
+            }
+        }
+        return nil
     }
 
     /// Looks through an attachment's details for the first matching string value.
@@ -482,6 +539,64 @@ actor PSNClient {
     /// Downloads a chat attachment (photo, sticker, voice message).
     func resource(groupID: String, resourceID: String) async throws -> Data {
         try await callData("GET", "\(Self.lounge)/groups/\(groupID)/resources/\(resourceID)")
+    }
+
+    struct MediaLinks {
+        var video: URL?
+        var image: URL?
+        var poster: URL?
+        let fetched = Date()
+    }
+
+    private var mediaLinkCache: [String: MediaLinks] = [:]
+    nonisolated(unsafe) private static var loggedMediaKeys = false
+
+    /// Links for a clip or screenshot shared from a console's media gallery.
+    /// PSN signs these links for a limited time, so they're only reused for a few minutes.
+    func mediaLinks(_ ugcID: String) async throws -> MediaLinks {
+        if let cached = mediaLinkCache[ugcID], Date().timeIntervalSince(cached.fetched) < 300 { return cached }
+        let json = try await call("GET", "\(Self.base)/gameMediaService/v2/c2s/ugc/\(ugcID)/url")
+        let links = Self.urls(in: json)
+        if !Self.loggedMediaKeys {
+            Self.loggedMediaKeys = true
+            let keys = (json as? [String: Any])?.keys.sorted().joined(separator: ", ") ?? "none"
+            LogStore.shared.add("PSN media link fields: \(keys)")
+        }
+        let result = MediaLinks(
+            video: Self.pick(links, prefer: ["downloadurl", "videourl"], containing: ["video", "download", "mp4", "m3u8", "stream"]),
+            image: Self.pick(links, prefer: ["screenshoturl", "imageurl"], containing: ["screenshot", "image"]),
+            poster: Self.pick(links, prefer: ["thumbnailurl", "screenshoturl"], containing: ["thumbnail", "preview", "poster", "screenshot"])
+        )
+        if result.video == nil && result.image == nil {
+            LogStore.shared.add("PSN media \(ugcID) returned no usable link", level: 2)
+            throw PSNError.server("No link for this clip")
+        }
+        mediaLinkCache[ugcID] = result
+        return result
+    }
+
+    /// Downloads a signed media link. Tries it as-is first (signed links reject extra sign-in headers),
+    /// then once more with the PSN sign-in for Sony-hosted links that ask for it.
+    func fetch(_ url: URL) async throws -> (Data, String?) {
+        var (data, response) = try await URLSession.shared.data(from: url)
+        var status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if (status == 401 || status == 403), Self.isSonyHost(url) {
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(try await validToken())", forHTTPHeaderField: "Authorization")
+            (data, response) = try await URLSession.shared.data(for: request)
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        }
+        guard (200..<300).contains(status) else {
+            LogStore.shared.add("Attachment download from \(url.host ?? "?") → \(status)", level: 2)
+            throw PSNError.server("Download failed (\(status))")
+        }
+        return (data, (response as? HTTPURLResponse)?.mimeType)
+    }
+
+    private static func isSonyHost(_ url: URL) -> Bool {
+        let host = url.host?.lowercased() ?? ""
+        return ["playstation.com", "playstation.net", "sony.com", "sonyentertainmentnetwork.com"]
+            .contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     // MARK: Games
