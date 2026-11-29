@@ -33,12 +33,11 @@ final class VirtualPad {
         if left {
             guard state.l2 != value else { return }
             state.l2 = value
-            set(CHIAKI_CONTROLLER_BUTTON_L2, pressed)
         } else {
             guard state.r2 != value else { return }
             state.r2 = value
-            set(CHIAKI_CONTROLLER_BUTTON_R2, pressed)
         }
+        if pressed && haptics { Theme.haptic(.light) }
         onChange?(state)
     }
 

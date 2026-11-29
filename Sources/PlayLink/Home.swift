@@ -184,7 +184,7 @@ private struct ConsoleCard: View {
             .lineLimit(1)
         }
         .padding(20)
-        .background(
+        .background {
             ZStack {
                 Theme.heroGradient
                 Image(systemName: "play.fill")
@@ -192,8 +192,9 @@ private struct ConsoleCard: View {
                     .foregroundStyle(.white.opacity(0.05))
                     .rotationEffect(.degrees(-12))
                     .offset(x: 110, y: 20)
-            },
-            in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        }
         .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
         .shadow(color: Theme.violet.opacity(0.35), radius: 24, y: 12)
         .contextMenu {
