@@ -116,8 +116,7 @@ struct LayoutEditorView: View {
         }
         .frame(width: width, height: height)
         .contentShape(Rectangle())
-        .position(x: placement.x * size.width, y: placement.y * size.height)
-        .gesture(DragGesture(minimumDistance: 2)
+        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { value in
                 if dragOrigin == nil {
                     record()
@@ -160,6 +159,7 @@ struct LayoutEditorView: View {
             selected = isSelected ? nil : placement.kind
             Theme.haptic()
         })
+        .position(x: placement.x * size.width, y: placement.y * size.height)
     }
 
     // MARK: - Toolbar
