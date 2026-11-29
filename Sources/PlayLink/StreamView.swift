@@ -71,6 +71,9 @@ struct StreamView: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        // Swipes from the screen edges need a second swipe, so iOS doesn't hold back touches
+        // on controls near the edges while it checks for a Home or Control Center swipe.
+        .defersSystemGestures(on: .all)
         .onAppear {
             Orientation.set(.landscape)
             session.start()

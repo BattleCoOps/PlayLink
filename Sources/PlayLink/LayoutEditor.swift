@@ -107,6 +107,7 @@ struct LayoutEditorView: View {
         let isSelected = selected == placement.kind
         return ZStack {
             ControlView(kind: placement.kind, pad: previewPad, unit: unit)
+                .environment(\.controlsInteractive, false)
                 .allowsHitTesting(false)
             if isSelected {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
