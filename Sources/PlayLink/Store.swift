@@ -193,6 +193,9 @@ struct ControlSettings: Codable, Equatable {
     var invertRightY = false
     var deadzone: Double = 0.06
     var chords = true
+    /// Floating sticks: how far (fraction of the stick's travel) the thumb can be from the
+    /// stick's center before it counts as input. Inside it, the stick slowly recenters on the thumb.
+    var stickRecenter: Double = 0.15
     var layouts: [ControllerLayout] = [.standard()]
     var activeLayoutID: UUID?
 
@@ -227,6 +230,7 @@ struct ControlSettings: Codable, Equatable {
         invertRightY = try c.decodeIfPresent(Bool.self, forKey: .invertRightY) ?? d.invertRightY
         deadzone = try c.decodeIfPresent(Double.self, forKey: .deadzone) ?? d.deadzone
         chords = try c.decodeIfPresent(Bool.self, forKey: .chords) ?? d.chords
+        stickRecenter = try c.decodeIfPresent(Double.self, forKey: .stickRecenter) ?? d.stickRecenter
         layouts = try c.decodeIfPresent([ControllerLayout].self, forKey: .layouts) ?? d.layouts
         if layouts.isEmpty { layouts = [.standard()] }
         activeLayoutID = try c.decodeIfPresent(UUID.self, forKey: .activeLayoutID)

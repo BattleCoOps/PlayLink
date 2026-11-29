@@ -132,9 +132,9 @@ struct TouchCatcher: UIViewRepresentable {
     enum Shape { case rect, circle, capsule }
     var shape: Shape = .rect
     var multiTouch = false
-    var onBegin: (Int, CGPoint) -> Void
-    var onMove: (Int, CGPoint) -> Void = { _, _ in }
-    var onEnd: (Int) -> Void
+    var onBegin: @MainActor (Int, CGPoint) -> Void
+    var onMove: @MainActor (Int, CGPoint) -> Void = { _, _ in }
+    var onEnd: @MainActor (Int) -> Void
 
     func makeUIView(context: Context) -> TouchCatcherView {
         let view = TouchCatcherView()
@@ -157,9 +157,9 @@ struct TouchCatcher: UIViewRepresentable {
 
 final class TouchCatcherView: UIView {
     var shape: TouchCatcher.Shape = .rect
-    var onBegin: ((Int, CGPoint) -> Void)?
-    var onMove: ((Int, CGPoint) -> Void)?
-    var onEnd: ((Int) -> Void)?
+    var onBegin: (@MainActor (Int, CGPoint) -> Void)?
+    var onMove: (@MainActor (Int, CGPoint) -> Void)?
+    var onEnd: (@MainActor (Int) -> Void)?
     private var touchIDs: [ObjectIdentifier: Int] = [:]
     private var nextID = 0
 
@@ -216,12 +216,27 @@ struct VirtualControllerOverlay: View {
     let layout: ControllerLayout
     let opacity: Double
     let scale: Double
+    var recenter: Double = 0.15
 
     var body: some View {
         GeometryReader { geo in
             let s = ControllerLayout.screenScale(height: geo.size.height, userScale: scale)
+            let floating = layout.stickMode == .floating
             ZStack {
-                ForEach(layout.controls.filter { !$0.hidden }) { placement in
+                // Floating-stick areas go underneath, so buttons inside an area still work.
+                if floating {
+                    ForEach([true, false], id: \.self) { left in
+                        if let stick = layout.controls.first(where: { $0.kind == (left ? .leftStick : .rightStick) && !$0.hidden }) {
+                            FloatingStickArea(left: left,
+                                              area: layout.zoneRect(left: left, in: geo.size),
+                                              diameter: stick.kind.baseSize.width * s * CGFloat(stick.scale),
+                                              restingCenter: CGPoint(x: stick.x * geo.size.width, y: stick.y * geo.size.height),
+                                              pad: pad,
+                                              recenter: recenter)
+                        }
+                    }
+                }
+                ForEach(layout.controls.filter { !$0.hidden && !(floating && $0.kind.isStick) }) { placement in
                     let unit = s * CGFloat(placement.scale)
                     ControlView(kind: placement.kind, pad: pad, unit: unit)
                         .frame(width: placement.kind.baseSize.width * unit, height: placement.kind.baseSize.height * unit)
@@ -231,6 +246,10 @@ struct VirtualControllerOverlay: View {
         }
         .opacity(opacity)
     }
+}
+
+extension ControlKind {
+    var isStick: Bool { self == .leftStick || self == .rightStick }
 }
 
 /// One on-screen control. `unit` is the point scale for this control.
@@ -249,7 +268,7 @@ struct ControlView: View {
         case .dpad: DPadView(pad: pad)
         case .leftStick: StickView(pad: pad, left: true)
         case .rightStick: StickView(pad: pad, left: false)
-        case .faceButtons: FaceButtons(pad: pad, size: 52 * unit)
+        case .faceButtons: FaceButtons(pad: pad, size: 41.6 * unit)
         case .share: SmallButton(systemName: "square.and.arrow.up", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_SHARE)
         case .ps: SmallButton(systemName: "circle.circle", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_PS)
         case .options: SmallButton(systemName: "line.3.horizontal", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_OPTIONS)
@@ -356,7 +375,7 @@ private struct FaceButtons: View {
             ZStack {
                 ForEach(0..<4, id: \.self) { index in
                     let (symbol, button) = Self.order[index]
-                    FaceButton(symbol: symbol, pressed: fingers.values.contains(button.rawValue))
+                    FaceButton(symbol: symbol, pressed: fingers.values.contains(button.rawValue), inset: size * 0.29)
                         .frame(width: size, height: size)
                         .position(centers[index])
                 }
@@ -407,6 +426,7 @@ private struct FaceButton: View {
     enum Symbol { case cross, circle, square, triangle }
     let symbol: Symbol
     let pressed: Bool
+    let inset: CGFloat
 
     var body: some View {
         ZStack {
@@ -414,7 +434,7 @@ private struct FaceButton: View {
             Circle().stroke(controlStroke, lineWidth: 1.5)
             AnyShapeStyleShape(symbol: symbol)
                 .stroke(Color.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                .padding(15)
+                .padding(inset)
         }
     }
 }
@@ -529,17 +549,7 @@ private struct StickView: View {
         GeometryReader { geo in
             let radius = geo.size.width / 2
             ZStack {
-                Circle().fill(controlFill)
-                Circle().stroke(controlStroke, lineWidth: 1.5)
-                Circle()
-                    .fill(finger == nil ? Color.white.opacity(0.35) : Theme.accent.opacity(0.7))
-                    .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1.5))
-                    .frame(width: radius * 0.9, height: radius * 0.9)
-                    .offset(offset)
-                Text(left ? "L3" : "R3")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .offset(offset)
+                StickFace(radius: radius, offset: offset, active: finger != nil, label: left ? "L3" : "R3")
                 if interactive {
                     TouchCatcher(shape: .circle, onBegin: { id, point in
                         guard finger == nil else { return }
@@ -630,5 +640,200 @@ private struct TouchpadStrip: View {
         let x = UInt16(max(0, min(1919, point.x / max(size.width, 1) * 1919)))
         let y = UInt16(max(0, min(941, point.y / max(size.height, 1) * 941)))
         return (x, y)
+    }
+}
+
+/// How a stick looks: the ring and the thumb knob.
+private struct StickFace: View {
+    let radius: CGFloat
+    let offset: CGSize
+    let active: Bool
+    let label: String
+
+    var body: some View {
+        ZStack {
+            Circle().fill(controlFill)
+            Circle().stroke(controlStroke, lineWidth: 1.5)
+            Circle()
+                .fill(active ? Theme.accent.opacity(0.7) : Color.white.opacity(0.35))
+                .overlay(Circle().stroke(Color.white.opacity(0.7), lineWidth: 1.5))
+                .frame(width: radius * 0.9, height: radius * 0.9)
+                .offset(offset)
+            Text(label)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.6))
+                .offset(offset)
+        }
+    }
+}
+
+// MARK: - Floating sticks
+
+/// One floating stick: where its center sits and where the thumb is.
+///
+/// The stick appears centered under the thumb. While the thumb stays within the recenter zone
+/// (a fraction of the stick's travel) it gives no input and the stick's center slowly drifts
+/// under the thumb, so a resting thumb never leaves the stick slightly pushed. Past the zone,
+/// input starts from zero at its edge, so there's no jump.
+@MainActor
+final class FloatingStickModel: ObservableObject {
+    @Published private(set) var center: CGPoint?
+    @Published private(set) var knob: CGSize = .zero
+
+    let left: Bool
+    private weak var pad: VirtualPad?
+    private var finger: CGPoint = .zero
+    private var travel: CGFloat = 44
+    private var recenter: CGFloat = 0.15
+    private var timer: Timer?
+    private var lastTick: CFTimeInterval = 0
+    private var sent = CGPoint.zero
+
+    // tap tracking for clicking the stick (double-tap = L3 / R3)
+    private var touchStart: (point: CGPoint, time: CFTimeInterval) = (.zero, 0)
+    private var moved: CGFloat = 0
+    private var lastQuickTap: CFTimeInterval = 0
+
+    /// Seconds for the stick to cover most of the gap to a resting thumb.
+    private static let driftTime: CFTimeInterval = 0.35
+
+    init(left: Bool) { self.left = left }
+
+    func begin(at point: CGPoint, pad: VirtualPad, travel: CGFloat, recenter: CGFloat) {
+        self.pad = pad
+        self.travel = max(10, travel)
+        self.recenter = min(0.6, max(0, recenter))
+        center = point
+        finger = point
+        touchStart = (point, CACurrentMediaTime())
+        moved = 0
+        update(elapsed: 0)
+        lastTick = CACurrentMediaTime()
+        timer?.invalidate()
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func move(to point: CGPoint) {
+        guard center != nil else { return }
+        finger = point
+        moved = max(moved, hypot(point.x - touchStart.point.x, point.y - touchStart.point.y))
+        update(elapsed: 0)
+    }
+
+    func end() {
+        timer?.invalidate()
+        timer = nil
+        guard center != nil else { return }
+        let now = CACurrentMediaTime()
+        if moved < 10 && now - touchStart.time < 0.25 {
+            // two quick taps in a row click the stick
+            if now - lastQuickTap < 0.35 {
+                pad?.tap(left ? CHIAKI_CONTROLLER_BUTTON_L3 : CHIAKI_CONTROLLER_BUTTON_R3)
+                lastQuickTap = 0
+            } else {
+                lastQuickTap = now
+            }
+        }
+        center = nil
+        knob = .zero
+        send(.zero)
+    }
+
+    private func tick() {
+        let now = CACurrentMediaTime()
+        let elapsed = now - lastTick
+        lastTick = now
+        update(elapsed: elapsed)
+    }
+
+    private func update(elapsed: CFTimeInterval) {
+        guard var c = center else { return }
+        let zone = travel * recenter
+        var dx = finger.x - c.x
+        var dy = finger.y - c.y
+        var distance = hypot(dx, dy)
+
+        if elapsed > 0, zone > 0, distance > 0.01, distance <= zone {
+            let step = CGFloat(1 - exp(-elapsed / Self.driftTime))
+            c.x += dx * step
+            c.y += dy * step
+            center = c
+            dx = finger.x - c.x
+            dy = finger.y - c.y
+            distance = hypot(dx, dy)
+        }
+
+        let clamp = distance > travel ? travel / distance : 1
+        let newKnob = CGSize(width: dx * clamp, height: dy * clamp)
+        if abs(newKnob.width - knob.width) > 0.25 || abs(newKnob.height - knob.height) > 0.25 || newKnob == .zero {
+            knob = newKnob
+        }
+
+        var output = CGPoint.zero
+        if distance > zone {
+            let amount = min(1, (distance - zone) / max(1, travel - zone))
+            output = CGPoint(x: dx / distance * amount, y: dy / distance * amount)
+        }
+        send(output)
+    }
+
+    private func send(_ value: CGPoint) {
+        guard abs(value.x - sent.x) > 0.002 || abs(value.y - sent.y) > 0.002 || (value == .zero && sent != .zero) else { return }
+        sent = value
+        pad?.setStick(left: left, x: value.x, y: value.y)
+    }
+}
+
+/// The touch area for one floating stick, plus the stick itself.
+private struct FloatingStickArea: View {
+    let left: Bool
+    let area: CGRect
+    let diameter: CGFloat
+    /// Where the stick rests (faded) while no thumb is on it.
+    let restingCenter: CGPoint
+    let pad: VirtualPad
+    let recenter: Double
+    @StateObject private var model: FloatingStickModel
+    @State private var finger: Int?
+
+    init(left: Bool, area: CGRect, diameter: CGFloat, restingCenter: CGPoint, pad: VirtualPad, recenter: Double) {
+        self.left = left
+        self.area = area
+        self.diameter = diameter
+        self.restingCenter = restingCenter
+        self.pad = pad
+        self.recenter = recenter
+        _model = StateObject(wrappedValue: FloatingStickModel(left: left))
+    }
+
+    var body: some View {
+        ZStack {
+            TouchCatcher(shape: .rect, onBegin: { id, point in
+                guard finger == nil else { return }
+                finger = id
+                model.begin(at: CGPoint(x: area.minX + point.x, y: area.minY + point.y), pad: pad,
+                            travel: diameter / 2 * 0.75, recenter: CGFloat(recenter))
+            }, onMove: { id, point in
+                guard id == finger else { return }
+                model.move(to: CGPoint(x: area.minX + point.x, y: area.minY + point.y))
+            }, onEnd: { id in
+                guard id == finger else { return }
+                finger = nil
+                model.end()
+            })
+            .frame(width: area.width, height: area.height)
+            .position(x: area.midX, y: area.midY)
+
+            StickFace(radius: diameter / 2, offset: model.knob, active: model.center != nil, label: left ? "L" : "R")
+                .frame(width: diameter, height: diameter)
+                .position(model.center ?? restingCenter)
+                .opacity(model.center == nil ? 0.45 : 1)
+                .allowsHitTesting(false)
+        }
+        .onDisappear { model.end() }
     }
 }

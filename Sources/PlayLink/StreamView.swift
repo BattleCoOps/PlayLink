@@ -29,7 +29,8 @@ struct StreamView: View {
                 VirtualControllerOverlay(pad: session.virtualPad,
                                          layout: store.controls.activeLayout,
                                          opacity: store.controls.touchOpacity,
-                                         scale: store.controls.touchScale)
+                                         scale: store.controls.touchScale,
+                                         recenter: store.controls.stickRecenter)
                     .ignoresSafeArea()
             }
 

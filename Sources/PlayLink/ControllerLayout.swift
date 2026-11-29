@@ -55,7 +55,7 @@ enum ControlKind: String, Codable, CaseIterable, Identifiable {
         case .touchpad: return CGSize(width: 260, height: 50)
         case .dpad: return CGSize(width: 124, height: 124)
         case .leftStick, .rightStick: return CGSize(width: 118, height: 118)
-        case .faceButtons: return CGSize(width: 150, height: 150)
+        case .faceButtons: return CGSize(width: 120, height: 120)
         case .share, .ps, .options: return CGSize(width: 40, height: 40)
         case .l3, .r3: return CGSize(width: 64, height: 38)
         case .touchpadButton: return CGSize(width: 84, height: 38)
@@ -74,11 +74,45 @@ struct ControlPlacement: Codable, Equatable, Identifiable {
     var id: ControlKind { kind }
 }
 
+/// How the on-screen sticks work.
+enum StickMode: String, Codable, CaseIterable, Identifiable {
+    /// Each stick stays where it's placed in the layout.
+    case fixed
+    /// A stick appears wherever the thumb lands inside its area.
+    case floating
+
+    var id: String { rawValue }
+    var label: String { self == .fixed ? "Fixed" : "Floating" }
+    var icon: String { self == .fixed ? "scope" : "hand.point.up.left" }
+}
+
+/// The area a floating stick can appear in, anchored to a bottom corner of the screen.
+/// Width and height are fractions of the screen.
+struct StickZone: Codable, Equatable {
+    var width: Double
+    var height: Double
+
+    static let standard = StickZone(width: 0.45, height: 0.6)
+    static let widthRange = 0.15...0.6
+    static let heightRange = 0.2...1.0
+}
+
 /// A named on-screen controller layout.
 struct ControllerLayout: Codable, Equatable, Identifiable {
     var id = UUID()
     var name: String
     var controls: [ControlPlacement]
+    var stickMode: StickMode = .fixed
+    var leftZone = StickZone.standard
+    var rightZone = StickZone.standard
+
+    /// The floating-stick area for one side, in screen points.
+    func zoneRect(left: Bool, in size: CGSize) -> CGRect {
+        let zone = left ? leftZone : rightZone
+        let width = size.width * zone.width
+        let height = size.height * zone.height
+        return CGRect(x: left ? 0 : size.width - width, y: size.height - height, width: width, height: height)
+    }
 
     static func standard(name: String = "Default") -> ControllerLayout {
         ControllerLayout(name: name, controls: [
@@ -115,5 +149,18 @@ struct ControllerLayout: Codable, Equatable, Identifiable {
     /// Converts the global size setting and screen height into a point scale.
     static func screenScale(height: CGFloat, userScale: Double) -> CGFloat {
         CGFloat(userScale) * min(1.25, max(0.75, height / 390))
+    }
+}
+
+extension ControllerLayout {
+    /// Reads layouts saved by older versions, which don't have the stick settings yet.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? "Layout"
+        controls = try c.decodeIfPresent([ControlPlacement].self, forKey: .controls) ?? ControllerLayout.standard().controls
+        stickMode = try c.decodeIfPresent(StickMode.self, forKey: .stickMode) ?? .fixed
+        leftZone = try c.decodeIfPresent(StickZone.self, forKey: .leftZone) ?? .standard
+        rightZone = try c.decodeIfPresent(StickZone.self, forKey: .rightZone) ?? .standard
     }
 }

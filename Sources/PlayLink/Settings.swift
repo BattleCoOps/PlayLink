@@ -244,10 +244,31 @@ struct ControlsSettingsView: View {
                     Slider(value: $store.controls.touchScale, in: 0.7...1.3)
                 }
                 Toggle("Vibrate on button press", isOn: $store.controls.touchHaptics)
+                Picker(selection: Binding(
+                    get: { store.controls.activeLayout.stickMode },
+                    set: { mode in
+                        var layout = store.controls.activeLayout
+                        layout.stickMode = mode
+                        store.controls.activeLayout = layout
+                    })) {
+                    ForEach(StickMode.allCases) { Text($0.label).tag($0) }
+                } label: {
+                    SettingLabel(title: "Sticks", icon: "l.joystick.fill", color: .teal)
+                }
+                if store.controls.activeLayout.stickMode == .floating {
+                    VStack(alignment: .leading) {
+                        Text("Recenter zone: \(Int(store.controls.stickRecenter * 100))%")
+                        Slider(value: $store.controls.stickRecenter, in: 0...0.4, step: 0.01)
+                    }
+                }
             } header: {
                 Text("On-screen controller")
             } footer: {
-                Text("Tap a stick to click it (L3/R3). Swipe the touchpad to move a finger; tap it to click.")
+                if store.controls.activeLayout.stickMode == .floating {
+                    Text("Floating sticks appear wherever your thumb lands in the lower left or right of the screen (resize the areas in Edit layout). While your thumb stays inside the recenter zone, the stick gives no input and slowly recenters under it. Double-tap a stick area to click L3/R3. Swipe the touchpad to move a finger; tap it to click.")
+                } else {
+                    Text("Tap a stick to click it (L3/R3). Swipe the touchpad to move a finger; tap it to click.")
+                }
             }
 
             Section {

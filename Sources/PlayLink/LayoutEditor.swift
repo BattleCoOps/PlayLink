@@ -14,6 +14,7 @@ struct LayoutEditorView: View {
     @State var snap = true
     @State var dragOrigin: CGPoint?
     @State var scaleOrigin: Double?
+    @State var resizingArea = false
     @State var guideX = false
     @State var guideY = false
     @State var showNewLayout = false
@@ -52,8 +53,18 @@ struct LayoutEditorView: View {
                         .allowsHitTesting(false)
                 }
 
+                if layout.stickMode == .floating {
+                    stickArea(left: true, in: size)
+                    stickArea(left: false, in: size)
+                }
+
                 ForEach(layout.controls.filter { !$0.hidden }) { placement in
                     control(placement, in: size, scale: s)
+                }
+
+                if layout.stickMode == .floating {
+                    areaHandle(left: true, in: size)
+                    areaHandle(left: false, in: size)
                 }
 
                 VStack {
@@ -64,6 +75,7 @@ struct LayoutEditorView: View {
                 .padding(.vertical, 10)
                 .padding(.horizontal, 16)
             }
+            .coordinateSpace(.named("canvas"))
         }
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
@@ -90,6 +102,8 @@ struct LayoutEditorView: View {
             Button("Reset", role: .destructive) {
                 record()
                 layout.controls = ControllerLayout.standard().controls
+                layout.leftZone = .standard
+                layout.rightZone = .standard
                 selected = nil
             }
         }
@@ -163,6 +177,59 @@ struct LayoutEditorView: View {
         .position(x: placement.x * size.width, y: placement.y * size.height)
     }
 
+    // MARK: - Floating-stick areas
+
+    /// Shaded area where a floating stick can appear.
+    private func stickArea(left: Bool, in size: CGSize) -> some View {
+        let rect = layout.zoneRect(left: left, in: size)
+        return RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .fill(Theme.accent.opacity(0.08))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Theme.accent.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5])))
+            .overlay(alignment: left ? .topLeading : .topTrailing) {
+                Label(left ? "Left stick area" : "Right stick area", systemImage: "hand.point.up.left")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(10)
+            }
+            .frame(width: rect.width, height: rect.height)
+            .position(x: rect.midX, y: rect.midY)
+            .allowsHitTesting(false)
+    }
+
+    /// Round handle on an area's inner top corner: drag it to resize the area.
+    private func areaHandle(left: Bool, in size: CGSize) -> some View {
+        let rect = layout.zoneRect(left: left, in: size)
+        let corner = CGPoint(x: left ? rect.maxX : rect.minX, y: rect.minY)
+        return Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(Theme.navy)
+            .frame(width: 30, height: 30)
+            .background(Theme.accent, in: Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 1.5))
+            .frame(width: 48, height: 48)
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("canvas"))
+                .onChanged { value in
+                    if !resizingArea {
+                        record()
+                        resizingArea = true
+                        selected = nil
+                    }
+                    let width = left ? value.location.x / size.width : 1 - value.location.x / size.width
+                    let height = 1 - value.location.y / size.height
+                    var zone = StickZone(width: min(StickZone.widthRange.upperBound, max(StickZone.widthRange.lowerBound, width)),
+                                         height: min(StickZone.heightRange.upperBound, max(StickZone.heightRange.lowerBound, height)))
+                    if snap {
+                        zone.width = (zone.width / snapStep).rounded() * snapStep
+                        zone.height = (zone.height / snapStep).rounded() * snapStep
+                    }
+                    if left { layout.leftZone = zone } else { layout.rightZone = zone }
+                }
+                .onEnded { _ in resizingArea = false })
+            .position(corner)
+    }
+
     // MARK: - Toolbar
 
     private var toolbar: some View {
@@ -206,6 +273,22 @@ struct LayoutEditorView: View {
             }
 
             Menu {
+                Picker("Sticks", selection: Binding(
+                    get: { layout.stickMode },
+                    set: { mode in
+                        guard mode != layout.stickMode else { return }
+                        record()
+                        layout.stickMode = mode
+                    })) {
+                    ForEach(StickMode.allCases) { mode in
+                        Label(mode == .fixed ? "Fixed sticks" : "Floating sticks", systemImage: mode.icon).tag(mode)
+                    }
+                }
+            } label: {
+                pill("Sticks", icon: "l.joystick")
+            }
+
+            Menu {
                 ForEach(store.controls.layouts) { item in
                     Button {
                         switchLayout(to: item.id)
@@ -239,6 +322,7 @@ struct LayoutEditorView: View {
                 }
             } label: {
                 pill(layout.name, icon: "square.3.layers.3d")
+                    .frame(maxWidth: 170)
             }
 
             iconButton("arrow.uturn.backward", enabled: !undoStack.isEmpty) { undo() }
@@ -303,6 +387,24 @@ struct LayoutEditorView: View {
                     Image(systemName: "xmark")
                 }
                 .buttonStyle(GlassButtonStyle())
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.black.opacity(0.6), in: Capsule())
+        } else if layout.stickMode == .floating {
+            HStack(spacing: 14) {
+                Label("Recenter zone", systemImage: "scope")
+                    .font(.subheadline.weight(.semibold))
+                Slider(value: $store.controls.stickRecenter, in: 0...0.4, step: 0.01)
+                    .frame(maxWidth: 220)
+                Text("\(Int(store.controls.stickRecenter * 100))%")
+                    .font(.caption.monospacedDigit())
+                    .frame(width: 40)
+                Text("Drag the round handles to resize the stick areas")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
@@ -396,34 +498,8 @@ struct LayoutEditorView: View {
 
 private struct EditorBackground: View {
     var body: some View {
-        ZStack {
-            Color(red: 0.11, green: 0.11, blue: 0.13)
-            ForEach(0..<4) { i in
-                Wave(phase: Double(i) * 0.9, amplitude: 0.08 + Double(i) * 0.02, baseline: 0.25 + Double(i) * 0.18)
-                    .fill(Color.white.opacity(0.035 + Double(i) * 0.01))
-            }
-        }
-        .ignoresSafeArea()
-    }
-}
-
-private struct Wave: Shape {
-    let phase: Double
-    let amplitude: Double
-    let baseline: Double
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let steps = 60
-        p.move(to: CGPoint(x: 0, y: rect.maxY))
-        for i in 0...steps {
-            let t = Double(i) / Double(steps)
-            let y = baseline + amplitude * sin(t * .pi * 2 + phase)
-            p.addLine(to: CGPoint(x: rect.width * t, y: rect.height * y))
-        }
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        p.closeSubpath()
-        return p
+        Color(red: 0.11, green: 0.11, blue: 0.13)
+            .ignoresSafeArea()
     }
 }
 
