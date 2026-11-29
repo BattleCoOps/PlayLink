@@ -180,7 +180,7 @@ struct SocialView: View {
                                 }
                             }
                             HStack {
-                                Text(group.latest.map { "\($0.senderName): \($0.body)" } ?? "")
+                                Text(group.latest.map { "\($0.senderName): \($0.preview)" } ?? "")
                                     .font(.subheadline).foregroundStyle(Theme.secondaryText).lineLimit(1)
                                 Spacer()
                                 if group.unread {
@@ -414,17 +414,21 @@ struct ChatView: View {
                 if !mine {
                     Text(message.senderName).font(.caption2.weight(.semibold)).foregroundStyle(Theme.secondaryText)
                 }
-                Text(message.body)
-                    .foregroundStyle(mine ? Theme.navy : .white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background {
-                        if mine {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.accentGradient)
-                        } else {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.1))
+                if message.kind == .text {
+                    Text(message.body)
+                        .foregroundStyle(mine ? Theme.navy : .white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background {
+                            if mine {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.accentGradient)
+                            } else {
+                                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.1))
+                            }
                         }
-                    }
+                } else {
+                    AttachmentView(message: message, groupID: groupID)
+                }
                 Text(message.date, format: .dateTime.hour().minute())
                     .font(.caption2).foregroundStyle(Theme.secondaryText)
             }

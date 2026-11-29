@@ -147,11 +147,32 @@ struct PSNUser: Identifiable, Equatable, Hashable {
 }
 
 struct PSNMessage: Identifiable, Equatable {
+    enum Kind: Equatable {
+        case text, image, sticker, voice, video, other(Int)
+    }
+
     let id: String
     let body: String
     let senderID: String
     let senderName: String
     let date: Date
+    var kind: Kind = .text
+    /// Attachment stored on PSN (download with PSNClient.resource).
+    var resourceID: String?
+    /// Direct link to the attachment, when PSN provides one (e.g. stickers).
+    var mediaURL: URL?
+
+    /// Short text for chat lists.
+    var preview: String {
+        switch kind {
+        case .text: return body
+        case .image: return "📷 Photo"
+        case .sticker: return "Sticker"
+        case .voice: return "🎤 Voice message"
+        case .video: return "🎬 Video"
+        case .other: return body.isEmpty ? "Attachment" : body
+        }
+    }
 }
 
 struct PSNGroup: Identifiable, Equatable {
@@ -210,6 +231,11 @@ actor PSNClient {
     private static let base = "https://m.np.playstation.com/api"
 
     func call(_ method: String = "GET", _ url: String, query: [String: String] = [:], json: [String: Any]? = nil) async throws -> Any? {
+        let data = try await callData(method, url, query: query, json: json)
+        return data.isEmpty ? nil : try? JSONSerialization.jsonObject(with: data)
+    }
+
+    func callData(_ method: String = "GET", _ url: String, query: [String: String] = [:], json: [String: Any]? = nil) async throws -> Data {
         var components = URLComponents(string: url)!
         if !query.isEmpty {
             components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -231,7 +257,7 @@ actor PSNClient {
             if status == 401 || status == 403 { throw PSNError.server("PSN refused the request (\(status)). Try connecting your account again.") }
             throw PSNError.server("PSN error \(status)")
         }
-        return data.isEmpty ? nil : try? JSONSerialization.jsonObject(with: data)
+        return data
     }
 
     // MARK: Me
@@ -392,24 +418,70 @@ actor PSNClient {
         guard let uid = m["messageUid"] as? String else { return nil }
         let sender = m["sender"] as? [String: Any]
         let millis = Double(m["createdTimestamp"] as? String ?? "") ?? 0
-        let type = m["messageType"] as? Int ?? 1
-        var body = m["body"] as? String ?? ""
-        if body.isEmpty || type != 1 {
-            body = type == 1 ? body : "[\(Self.messageTypeName(type))]"
+        let type = (m["messageType"] as? Int) ?? (m["alternativeMessageType"] as? Int) ?? 1
+        let body = m["body"] as? String ?? ""
+        let detail = m["messageDetail"]
+
+        let kind: PSNMessage.Kind
+        switch type {
+        case 1: kind = .text
+        case 3: kind = .image
+        case 1013: kind = .sticker
+        case 1011: kind = .voice
+        case 210: kind = .video
+        default: kind = .other(type)
         }
-        return PSNMessage(id: uid, body: body,
-                          senderID: sender?["accountId"] as? String ?? "",
-                          senderName: sender?["onlineId"] as? String ?? "",
-                          date: Date(timeIntervalSince1970: millis / 1000))
+
+        var message = PSNMessage(id: uid, body: body,
+                                 senderID: sender?["accountId"] as? String ?? "",
+                                 senderName: sender?["onlineId"] as? String ?? "",
+                                 date: Date(timeIntervalSince1970: millis / 1000),
+                                 kind: kind)
+        if kind != .text {
+            message.resourceID = findValue(in: detail, where: { $0.lowercased() == "resourceid" })
+            message.mediaURL = findValue(in: detail, where: { $0.lowercased().contains("url") })
+                .flatMap(URL.init(string:))
+                .flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
+            if message.resourceID == nil && message.mediaURL == nil {
+                logUnknown(type: type, detail: detail)
+            }
+        }
+        return message
     }
 
-    private static func messageTypeName(_ type: Int) -> String {
-        switch type {
-        case 3: return "Image"
-        case 1011: return "Voice message"
-        case 1013: return "Sticker"
-        default: return "Attachment"
+    /// Looks through an attachment's details for the first matching string value.
+    private static func findValue(in object: Any?, where matches: (String) -> Bool) -> String? {
+        if let dict = object as? [String: Any] {
+            for (key, value) in dict {
+                if matches(key), let text = value as? String, !text.isEmpty { return text }
+            }
+            for value in dict.values {
+                if let found = findValue(in: value, where: matches) { return found }
+            }
+        } else if let array = object as? [Any] {
+            for value in array {
+                if let found = findValue(in: value, where: matches) { return found }
+            }
         }
+        return nil
+    }
+
+    nonisolated(unsafe) private static var loggedTypes = Set<Int>()
+
+    private static func logUnknown(type: Int, detail: Any?) {
+        guard !loggedTypes.contains(type) else { return }
+        loggedTypes.insert(type)
+        var text = "nil"
+        if let detail, JSONSerialization.isValidJSONObject(detail),
+           let data = try? JSONSerialization.data(withJSONObject: detail) {
+            text = String(decoding: data.prefix(400), as: UTF8.self)
+        }
+        LogStore.shared.add("PSN message type \(type) has no attachment link: \(text)", level: 2)
+    }
+
+    /// Downloads a chat attachment (photo, sticker, voice message).
+    func resource(groupID: String, resourceID: String) async throws -> Data {
+        try await callData("GET", "\(Self.lounge)/groups/\(groupID)/resources/\(resourceID)")
     }
 
     // MARK: Games
