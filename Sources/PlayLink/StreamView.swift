@@ -45,10 +45,21 @@ struct StreamView: View {
                     .allowsHitTesting(false)
             }
 
-            if showHUD || session.showTouchControls {
-                HUDBar(session: session, onMenu: { session.showMenu = true }, onClose: requestExit)
+            if session.status == .streaming && showHUD {
+                HUDBar(session: session, onMenu: {
+                    hudTask?.cancel()
+                    session.showMenu = true
+                }, onScreenshot: {
+                    session.takeScreenshot()
+                    scheduleHUDHide()
+                }, onClose: requestExit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .padding(.top, 8)
+                    .transition(.opacity)
+            } else if session.status == .streaming {
+                // A faint handle stays at the top so the bar is easy to bring back.
+                HUDHandle { revealHUD() }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .transition(.opacity)
             }
 
@@ -86,6 +97,9 @@ struct StreamView: View {
         .onChange(of: session.status) { _, status in
             if case .streaming = status { scheduleHUDHide() }
         }
+        .onChange(of: session.showMenu) { _, open in
+            if open { hudTask?.cancel() } else { scheduleHUDHide() }
+        }
         .sheet(isPresented: $session.showMenu) {
             StreamMenu(session: session, onDisconnect: { rest in
                 session.showMenu = false
@@ -117,16 +131,26 @@ struct StreamView: View {
     }
 
     private func toggleHUD() {
-        withAnimation(.easeInOut(duration: 0.2)) { showHUD.toggle() }
-        if showHUD { scheduleHUDHide() }
+        if showHUD {
+            hudTask?.cancel()
+            withAnimation(.easeInOut(duration: 0.25)) { showHUD = false }
+        } else {
+            revealHUD()
+        }
     }
 
+    private func revealHUD() {
+        withAnimation(.easeInOut(duration: 0.25)) { showHUD = true }
+        scheduleHUDHide()
+    }
+
+    /// Fades the bar out after a few seconds without use (not while the menu is open).
     private func scheduleHUDHide() {
         hudTask?.cancel()
         hudTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
-            guard !Task.isCancelled, case .streaming = session.status else { return }
-            withAnimation(.easeInOut(duration: 0.3)) { showHUD = false }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, case .streaming = session.status, !session.showMenu else { return }
+            withAnimation(.easeInOut(duration: 0.5)) { showHUD = false }
         }
     }
 
@@ -147,15 +171,33 @@ struct StreamView: View {
 
 // MARK: - HUD
 
+/// Small pill at the top edge that brings the bar back.
+private struct HUDHandle: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Capsule()
+                .fill(Color.white.opacity(0.35))
+                .frame(width: 44, height: 5)
+                .frame(width: 96, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show stream controls")
+    }
+}
+
 private struct HUDBar: View {
     @ObservedObject var session: StreamSession
     let onMenu: () -> Void
+    let onScreenshot: () -> Void
     let onClose: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             hudButton("xmark", action: onClose)
-            hudButton("camera.fill") { session.takeScreenshot() }
+            hudButton("camera.fill", action: onScreenshot)
             hudButton("slider.horizontal.3", action: onMenu)
         }
         .padding(6)
