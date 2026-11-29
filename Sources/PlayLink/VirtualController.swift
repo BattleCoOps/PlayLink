@@ -84,8 +84,8 @@ struct VirtualControllerOverlay: View {
 
                 // Touchpad
                 TouchpadStrip(pad: pad)
-                    .frame(width: min(w * 0.3, 300 * s), height: 54 * s)
-                    .position(x: w / 2, y: 74 * s)
+                    .frame(width: min(w * 0.3, 300 * s), height: 50 * s)
+                    .position(x: w / 2, y: 92 * s)
 
                 // Left side
                 DPadView(pad: pad)

@@ -1,20 +1,23 @@
 # PlayLink
 
-A personal PlayStation Remote Play client for iPhone, written in Swift and SwiftUI.
+A PlayStation Remote Play client for iPhone, written in Swift and SwiftUI.
 
 PlayLink streams games from a PS5 or PS4 to an iPhone, with on-device frame generation and upscaling powered by Apple's low-latency VideoToolbox effects.
 
-## Planned features
+## Features
 
-- PS5 and PS4 Remote Play over home Wi-Fi and the internet
-- Frame generation (e.g. 60 → 120 fps on ProMotion displays)
-- Real-time upscaling
-- DualSense and DualShock controller support
-- Performance overlay (latency, frame rate, bitrate)
+- PS5 and PS4 Remote Play up to 1080p / 60 fps (H.264, HEVC, HEVC HDR)
+- Frame generation (60 → 120 fps on ProMotion) and 2x upscaling, switchable during play
+- Quality presets, custom bitrate up to 50 Mbps, unstable Wi-Fi mode
+- Console search on the local network, PIN pairing, live console status, wake from rest mode
+- Remote address per console for playing away from home over a VPN or forwarded ports
+- DualSense adaptive triggers, light bar, touchpad, haptics and motion; DualShock 4, Xbox, MFi and Backbone controllers
+- On-screen controller with touchpad and haptic feedback
+- Performance overlay, screenshots, button remapping and shortcuts
 
 ## Status
 
-Early development. Pairing, home-network streaming (video, audio, controller) and wake from rest mode are implemented and in testing. Frame generation, upscaling and internet play are next.
+Version 1.0. Each release is listed under [Releases](../../releases).
 
 ## Built with
 

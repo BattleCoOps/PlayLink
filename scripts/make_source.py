@@ -7,12 +7,14 @@ from datetime import datetime, timezone
 
 ipa_path, version, build, notes, out_path = sys.argv[1:6]
 repo = os.environ.get("GITHUB_REPOSITORY", "BattleCoOps/PlayLink")
-base = f"https://github.com/{repo}/releases/download/latest"
+# Each version's IPA lives in its own release (v1.0.0, v1.0.1, ...).
+download_url = f"https://github.com/{repo}/releases/download/v{version}/PlayLink.ipa"
+source_url = f"https://github.com/{repo}/releases/latest/download/source.json"
 
 source = {
     "name": "PlayLink",
     "identifier": "com.battlecoops.playlink.source",
-    "sourceURL": f"{base}/source.json",
+    "sourceURL": source_url,
     "subtitle": "Personal builds of PlayLink",
     "description": "Automatic builds of PlayLink from GitHub.",
     "iconURL": f"https://raw.githubusercontent.com/{repo}/main/Resources/AppIcon.png",
@@ -31,7 +33,7 @@ source = {
             "version": version,
             "versionDate": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
             "versionDescription": notes,
-            "downloadURL": f"{base}/PlayLink.ipa",
+            "downloadURL": download_url,
             "size": os.path.getsize(ipa_path),
             "versions": [
                 {
@@ -40,7 +42,7 @@ source = {
                     "buildNumber": build,
                     "date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "localizedDescription": notes,
-                    "downloadURL": f"{base}/PlayLink.ipa",
+                    "downloadURL": download_url,
                     "size": os.path.getsize(ipa_path),
                     "minOSVersion": "26.0",
                 }

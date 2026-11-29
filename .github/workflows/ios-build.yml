@@ -1,5 +1,8 @@
 name: iOS build
 
+# Every push is compiled on a Mac. Pushes to main also publish a versioned
+# GitHub release (v1.0.0, v1.0.1, ...) with the IPA and a SideStore source.
+
 on:
   push:
   pull_request:
@@ -8,11 +11,17 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Show Xcode and iOS SDK versions
         run: |
@@ -24,12 +33,20 @@ jobs:
           brew install xtool-org/tap/xtool
           xtool --help | head -n 3
 
-      - name: Set version number
+      - name: Work out the version
         run: |
-          echo "APP_VERSION=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            version=$(python3 scripts/next_version.py)
+            echo "PUBLISH=true" >> "$GITHUB_ENV"
+          else
+            version=$(cat VERSION)
+            echo "PUBLISH=false" >> "$GITHUB_ENV"
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
           echo "APP_BUILD=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
-          /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.${GITHUB_RUN_NUMBER}" Info.plist
+          /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" Info.plist
           /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${GITHUB_RUN_NUMBER}" Info.plist
+          echo "Version $version (build ${GITHUB_RUN_NUMBER})"
 
       - name: Build unsigned IPA
         run: |
@@ -47,32 +64,45 @@ jobs:
       - name: Upload IPA (build artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: PlayLink-ipa
+          name: PlayLink-${{ env.APP_VERSION }}-ipa
           path: xtool/PlayLink.ipa
 
-      - name: Make SideStore source
+      - name: Release notes and SideStore source
+        if: env.PUBLISH == 'true'
         run: |
-          notes="$(git log -1 --pretty=%s)"
-          python3 scripts/make_source.py xtool/PlayLink.ipa "$APP_VERSION" "$APP_BUILD" "$notes" source.json
+          last=$(git tag -l 'v*' --sort=-v:refname | head -n 1)
+          {
+            echo "## PlayLink $APP_VERSION"
+            echo
+            if [ -n "$last" ]; then
+              echo "Changes since $last:"
+              git log "$last"..HEAD --pretty="- %s" --no-merges | grep -v -i -E "^- (wip|fix build)" || true
+            else
+              echo "First release."
+              echo
+              cat RELEASE_NOTES.md 2>/dev/null || true
+            fi
+            echo
+            echo "Install: add this source to SideStore: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/source.json"
+          } > notes.md
+          summary=$(git log -1 --pretty=%s)
+          python3 scripts/make_source.py xtool/PlayLink.ipa "$APP_VERSION" "$APP_BUILD" "$summary" source.json
+          cat notes.md
 
-      - name: Publish IPA to the "latest" release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      - name: Publish release v${{ env.APP_VERSION }}
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set +e
-          notes="PlayLink ${APP_VERSION} (unsigned build of ${GITHUB_SHA::7}). Install with SideStore."
-          if gh release view latest > /dev/null 2>&1; then
-            out=$(gh release upload latest xtool/PlayLink.ipa source.json --clobber 2>&1 && \
-                  gh release edit latest --notes "$notes" 2>&1)
-          else
-            out=$(gh release create latest xtool/PlayLink.ipa source.json \
-                  --title "PlayLink (latest build)" --notes "$notes" \
-                  --prerelease --target "$GITHUB_SHA" 2>&1)
-          fi
+          out=$(gh release create "v$APP_VERSION" xtool/PlayLink.ipa source.json \
+                --title "PlayLink $APP_VERSION" --notes-file notes.md --latest --target "$GITHUB_SHA" 2>&1)
           status=$?
           echo "$out"
           if [ $status -ne 0 ]; then
             echo "::error title=Release publish failed::$(echo "$out" | tr '\n' ' ' | cut -c1-500)"
+            exit $status
           fi
-          exit $status
+          # Keep the older "latest" download links working too.
+          gh release upload latest xtool/PlayLink.ipa source.json --clobber 2>&1 || true
+          gh release edit latest --notes "Superseded by versioned releases. Newest: v$APP_VERSION" 2>&1 || true
