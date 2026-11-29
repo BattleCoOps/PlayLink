@@ -23,7 +23,7 @@ struct RootView: View {
 
     var body: some View {
         if store.onboardingDone {
-            HomeView()
+            MainTabView()
         } else {
             OnboardingView()
         }

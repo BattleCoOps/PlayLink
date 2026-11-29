@@ -215,29 +215,120 @@ struct ControlSettings: Codable, Equatable {
     }
 }
 
+/// A player profile: its own PSN account and paired consoles.
+struct Profile: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var accountID: Data?
+    var consoles: [Console] = []
+    var onlineId: String?
+    var avatarURL: String?
+
+    init(name: String, accountID: Data? = nil, consoles: [Console] = []) {
+        self.name = name
+        self.accountID = accountID
+        self.consoles = consoles
+    }
+}
+
 /// App data saved on the device.
 @MainActor
 final class Store: ObservableObject {
     static let shared = Store()
 
-    @Published var consoles: [Console] = [] { didSet { save(consoles, key: "consoles") } }
+    /// Consoles of the active profile.
+    @Published var consoles: [Console] = [] { didSet { syncActive { $0.consoles = consoles } } }
     @Published var settings = StreamSettings() { didSet { save(settings, key: "streamSettings") } }
     @Published var controls = ControlSettings() { didSet { save(controls, key: "controlSettings") } }
-    /// 8-byte PSN account ID used for pairing.
-    @Published var accountID: Data? { didSet { UserDefaults.standard.set(accountID, forKey: "psnAccountID") } }
+    /// 8-byte PSN account ID of the active profile, used for pairing and streaming.
+    @Published var accountID: Data? { didSet { syncActive { $0.accountID = accountID } } }
     @Published var onboardingDone: Bool { didSet { UserDefaults.standard.set(onboardingDone, forKey: "onboardingDone") } }
+    @Published private(set) var profiles: [Profile] = [] { didSet { save(profiles, key: "profiles") } }
+    @Published private(set) var activeProfileID = UUID() {
+        didSet { UserDefaults.standard.set(activeProfileID.uuidString, forKey: "activeProfile") }
+    }
+
+    private var switching = false
 
     private init() {
         onboardingDone = UserDefaults.standard.bool(forKey: "onboardingDone")
-        consoles = load([Console].self, key: "consoles") ?? []
         settings = load(StreamSettings.self, key: "streamSettings") ?? StreamSettings()
         controls = load(ControlSettings.self, key: "controlSettings") ?? ControlSettings()
-        accountID = UserDefaults.standard.data(forKey: "psnAccountID")
+
+        var loaded = load([Profile].self, key: "profiles") ?? []
+        if loaded.isEmpty {
+            // First run of a version with profiles: move existing data into "Player 1".
+            let legacyConsoles = load([Console].self, key: "consoles") ?? []
+            loaded = [Profile(name: "Player 1",
+                              accountID: UserDefaults.standard.data(forKey: "psnAccountID"),
+                              consoles: legacyConsoles)]
+        }
+        let savedActive = UserDefaults.standard.string(forKey: "activeProfile").flatMap(UUID.init(uuidString:))
+        let active = loaded.first(where: { $0.id == savedActive }) ?? loaded[0]
+
+        switching = true
+        profiles = loaded
+        activeProfileID = active.id
+        consoles = active.consoles
+        accountID = active.accountID
+        switching = false
+
         // People who paired before onboarding existed don't need it.
-        if !consoles.isEmpty { onboardingDone = true }
+        if loaded.contains(where: { !$0.consoles.isEmpty }) { onboardingDone = true }
+    }
+
+    var activeProfile: Profile {
+        profiles.first(where: { $0.id == activeProfileID }) ?? profiles[0]
     }
 
     var accountIDBase64: String? { accountID?.base64EncodedString() }
+
+    private func syncActive(_ change: (inout Profile) -> Void) {
+        guard !switching, let index = profiles.firstIndex(where: { $0.id == activeProfileID }) else { return }
+        change(&profiles[index])
+    }
+
+    // MARK: Profiles
+
+    func switchProfile(to id: UUID) {
+        guard id != activeProfileID, let profile = profiles.first(where: { $0.id == id }) else { return }
+        switching = true
+        activeProfileID = id
+        consoles = profile.consoles
+        accountID = profile.accountID
+        switching = false
+        LogStore.shared.add("Switched to profile \(profile.name)")
+    }
+
+    @discardableResult
+    func addProfile(named name: String) -> Profile {
+        let profile = Profile(name: name.isEmpty ? "Player \(profiles.count + 1)" : name)
+        profiles.append(profile)
+        switchProfile(to: profile.id)
+        return profile
+    }
+
+    func renameProfile(_ id: UUID, to name: String) {
+        guard let index = profiles.firstIndex(where: { $0.id == id }), !name.isEmpty else { return }
+        profiles[index].name = name
+    }
+
+    func deleteProfile(_ id: UUID) {
+        guard profiles.count > 1, id != activeProfileID else { return }
+        profiles.removeAll { $0.id == id }
+        PSNSocialAuth.deleteTokens(for: id)
+    }
+
+    /// Saves PSN details (from the social sign-in) on the active profile.
+    func updateActiveIdentity(onlineId: String?, avatarURL: String?, accountID: Data?) {
+        syncActive {
+            if let onlineId { $0.onlineId = onlineId }
+            if let avatarURL { $0.avatarURL = avatarURL }
+        }
+        if self.accountID == nil, let accountID { self.accountID = accountID }
+    }
+
+    // MARK: Consoles
 
     func add(_ console: Console) {
         if let index = consoles.firstIndex(where: { $0.mac == console.mac && !console.mac.isEmpty }) {
