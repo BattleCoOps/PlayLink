@@ -213,10 +213,23 @@ struct SettingsView: View {
 
 struct ControlsSettingsView: View {
     @ObservedObject private var store = Store.shared
+    @State private var showEditor = false
 
     var body: some View {
         Form {
             Section {
+                Button {
+                    showEditor = true
+                } label: {
+                    SettingLabel(title: "Edit layout", icon: "square.and.pencil", color: Theme.violet)
+                }
+                Picker(selection: Binding(
+                    get: { store.controls.activeLayout.id },
+                    set: { store.controls.activeLayoutID = $0 })) {
+                    ForEach(store.controls.layouts) { Text($0.name).tag($0.id) }
+                } label: {
+                    SettingLabel(title: "Layout", icon: "square.3.layers.3d", color: .indigo)
+                }
                 Picker(selection: $store.controls.touchMode) {
                     ForEach(ControlSettings.TouchMode.allCases) { Text($0.label).tag($0) }
                 } label: {
@@ -278,6 +291,9 @@ struct ControlsSettingsView: View {
         }
         .themedList()
         .navigationTitle("Controls")
+        .fullScreenCover(isPresented: $showEditor) {
+            LayoutEditorView(restorePortrait: true)
+        }
     }
 }
 

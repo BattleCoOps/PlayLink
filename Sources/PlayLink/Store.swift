@@ -193,6 +193,21 @@ struct ControlSettings: Codable, Equatable {
     var invertRightY = false
     var deadzone: Double = 0.06
     var chords = true
+    var layouts: [ControllerLayout] = [.standard()]
+    var activeLayoutID: UUID?
+
+    /// The on-screen layout in use.
+    var activeLayout: ControllerLayout {
+        get { (layouts.first(where: { $0.id == activeLayoutID }) ?? layouts.first ?? .standard()).normalized() }
+        set {
+            if let index = layouts.firstIndex(where: { $0.id == newValue.id }) {
+                layouts[index] = newValue
+            } else {
+                layouts.append(newValue)
+            }
+            activeLayoutID = newValue.id
+        }
+    }
 
     init() {}
 
@@ -212,6 +227,9 @@ struct ControlSettings: Codable, Equatable {
         invertRightY = try c.decodeIfPresent(Bool.self, forKey: .invertRightY) ?? d.invertRightY
         deadzone = try c.decodeIfPresent(Double.self, forKey: .deadzone) ?? d.deadzone
         chords = try c.decodeIfPresent(Bool.self, forKey: .chords) ?? d.chords
+        layouts = try c.decodeIfPresent([ControllerLayout].self, forKey: .layouts) ?? d.layouts
+        if layouts.isEmpty { layouts = [.standard()] }
+        activeLayoutID = try c.decodeIfPresent(UUID.self, forKey: .activeLayoutID)
     }
 }
 

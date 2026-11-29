@@ -11,6 +11,7 @@ struct StreamView: View {
     @State private var loginPIN = ""
     @State private var confirmExit = false
     @State private var hudTask: Task<Void, Never>?
+    @State private var showLayoutEditor = false
 
     init(console: Console) {
         _session = StateObject(wrappedValue: StreamSession(console: console))
@@ -26,6 +27,7 @@ struct StreamView: View {
 
             if session.status == .streaming && session.showTouchControls {
                 VirtualControllerOverlay(pad: session.virtualPad,
+                                         layout: store.controls.activeLayout,
                                          opacity: store.controls.touchOpacity,
                                          scale: store.controls.touchScale)
                     .ignoresSafeArea()
@@ -85,10 +87,16 @@ struct StreamView: View {
             StreamMenu(session: session, onDisconnect: { rest in
                 session.showMenu = false
                 close(rest: rest)
+            }, onEditLayout: {
+                session.showMenu = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showLayoutEditor = true }
             })
             .presentationDetents([.medium, .large])
             .presentationBackground(.ultraThinMaterial)
             .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $showLayoutEditor) {
+            LayoutEditorView(restorePortrait: false)
         }
         .confirmationDialog("Leave \(session.console.name)?", isPresented: $confirmExit, titleVisibility: .visible) {
             Button("Disconnect") { close(rest: false) }
@@ -236,6 +244,7 @@ private struct StreamMenu: View {
     @ObservedObject var session: StreamSession
     @ObservedObject var store = Store.shared
     let onDisconnect: (Bool) -> Void
+    let onEditLayout: () -> Void
 
     var body: some View {
         NavigationStack {
@@ -286,6 +295,15 @@ private struct StreamMenu: View {
                             } label: {
                                 SettingLabel(title: "On-screen controls", icon: "hand.tap.fill", color: .pink)
                             }
+                            Divider().padding(.vertical, 8)
+                            Button(action: onEditLayout) {
+                                HStack {
+                                    SettingLabel(title: "Edit controller layout", icon: "square.and.pencil", color: Theme.violet)
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(Theme.secondaryText)
+                                }
+                            }
+                            .foregroundStyle(.white)
                         }
                         .card(padding: 14)
                     }

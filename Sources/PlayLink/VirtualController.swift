@@ -55,65 +55,53 @@ final class VirtualPad {
     }
 }
 
-/// The full on-screen controller, laid out for landscape.
+/// The full on-screen controller, drawn from the active layout.
 struct VirtualControllerOverlay: View {
     let pad: VirtualPad
+    let layout: ControllerLayout
     let opacity: Double
     let scale: Double
 
     var body: some View {
         GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            let s = CGFloat(scale) * min(1.25, max(0.75, h / 390))
-
+            let s = ControllerLayout.screenScale(height: geo.size.height, userScale: scale)
             ZStack {
-                // Shoulder buttons
-                PillButton(title: "L2", pad: pad, trigger: .left)
-                    .frame(width: 84 * s, height: 38 * s)
-                    .position(x: 62 * s, y: 34 * s)
-                PillButton(title: "L1", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_L1)
-                    .frame(width: 84 * s, height: 38 * s)
-                    .position(x: 62 * s, y: 80 * s)
-                PillButton(title: "R2", pad: pad, trigger: .right)
-                    .frame(width: 84 * s, height: 38 * s)
-                    .position(x: w - 62 * s, y: 34 * s)
-                PillButton(title: "R1", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_R1)
-                    .frame(width: 84 * s, height: 38 * s)
-                    .position(x: w - 62 * s, y: 80 * s)
-
-                // Touchpad
-                TouchpadStrip(pad: pad)
-                    .frame(width: min(w * 0.3, 300 * s), height: 50 * s)
-                    .position(x: w / 2, y: 92 * s)
-
-                // Left side
-                DPadView(pad: pad)
-                    .frame(width: 124 * s, height: 124 * s)
-                    .position(x: max(90 * s, w * 0.12), y: h * 0.52)
-                StickView(pad: pad, left: true)
-                    .frame(width: 118 * s, height: 118 * s)
-                    .position(x: w * 0.30, y: h - 78 * s)
-
-                // Right side
-                FaceButtons(pad: pad, size: 52 * s)
-                    .frame(width: 150 * s, height: 150 * s)
-                    .position(x: w - max(95 * s, w * 0.12), y: h * 0.50)
-                StickView(pad: pad, left: false)
-                    .frame(width: 118 * s, height: 118 * s)
-                    .position(x: w * 0.70, y: h - 78 * s)
-
-                // Center
-                HStack(spacing: 18 * s) {
-                    SmallButton(systemName: "square.and.arrow.up", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_SHARE)
-                    SmallButton(systemName: "circle.circle", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_PS)
-                    SmallButton(systemName: "line.3.horizontal", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_OPTIONS)
+                ForEach(layout.controls.filter { !$0.hidden }) { placement in
+                    let unit = s * CGFloat(placement.scale)
+                    ControlView(kind: placement.kind, pad: pad, unit: unit)
+                        .frame(width: placement.kind.baseSize.width * unit, height: placement.kind.baseSize.height * unit)
+                        .position(x: placement.x * geo.size.width, y: placement.y * geo.size.height)
                 }
-                .frame(height: 40 * s)
-                .position(x: w / 2, y: h - 30 * s)
             }
         }
         .opacity(opacity)
+    }
+}
+
+/// One on-screen control. `unit` is the point scale for this control.
+struct ControlView: View {
+    let kind: ControlKind
+    let pad: VirtualPad
+    let unit: CGFloat
+
+    var body: some View {
+        switch kind {
+        case .l2: PillButton(title: "L2", pad: pad, trigger: .left)
+        case .l1: PillButton(title: "L1", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_L1)
+        case .r2: PillButton(title: "R2", pad: pad, trigger: .right)
+        case .r1: PillButton(title: "R1", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_R1)
+        case .touchpad: TouchpadStrip(pad: pad)
+        case .dpad: DPadView(pad: pad)
+        case .leftStick: StickView(pad: pad, left: true)
+        case .rightStick: StickView(pad: pad, left: false)
+        case .faceButtons: FaceButtons(pad: pad, size: 52 * unit)
+        case .share: SmallButton(systemName: "square.and.arrow.up", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_SHARE)
+        case .ps: SmallButton(systemName: "circle.circle", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_PS)
+        case .options: SmallButton(systemName: "line.3.horizontal", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_OPTIONS)
+        case .l3: PillButton(title: "L3", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_L3)
+        case .r3: PillButton(title: "R3", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_R3)
+        case .touchpadButton: PillButton(title: "TOUCH", pad: pad, button: CHIAKI_CONTROLLER_BUTTON_TOUCHPAD)
+        }
     }
 }
 
@@ -170,7 +158,7 @@ private struct SmallButton: View {
         Image(systemName: systemName)
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
-            .frame(width: 40, height: 40)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(pressed ? controlPressed : controlFill, in: Circle())
             .overlay(Circle().stroke(controlStroke, lineWidth: 1.5))
             .contentShape(Circle())
