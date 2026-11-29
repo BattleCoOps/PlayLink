@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>PlayLink</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>PlayLink saves screenshots of your game to Photos.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>PlayLink connects to your PlayStation on your home network for Remote Play.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

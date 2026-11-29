@@ -14,6 +14,9 @@
 #include <chiaki/session.h>
 #include <chiaki/discovery.h>
 #include <chiaki/controller.h>
+#include <chiaki/orientation.h>
+#include <chiaki/time.h>
+#include <pthread.h>
 
 #include "../include/playlink_bridge.h"
 
@@ -131,9 +134,21 @@ struct PLSession {
 	PLVideoCb video_cb;
 	PLAudioHeaderCb audio_header_cb;
 	PLAudioFrameCb audio_frame_cb;
+	PLHapticsCb haptics_cb;
+	PLDataCb data_cb;
 	void *user;
+	pthread_mutex_t controller_mutex;
 	ChiakiControllerState controller;
+	ChiakiOrientationTracker orient_tracker;
+	ChiakiAccelNewZero accel_zero;
+	bool motion_enabled;
 };
+
+static void send_controller_locked(PLSession *s)
+{
+	if(s->started)
+		chiaki_session_set_controller_state(&s->session, &s->controller);
+}
 
 static void session_event_cb(ChiakiEvent *event, void *user)
 {
@@ -152,6 +167,34 @@ static void session_event_cb(ChiakiEvent *event, void *user)
 			break;
 		case CHIAKI_EVENT_LOGIN_PIN_REQUEST:
 			s->event_cb((int)event->type, event->login_pin_request.pin_incorrect ? 1 : 0, NULL, 0, 0, s->user);
+			break;
+		case CHIAKI_EVENT_TRIGGER_EFFECTS:
+		{
+			if(!s->data_cb)
+				break;
+			uint8_t data[22];
+			data[0] = event->trigger_effects.type_left;
+			data[1] = event->trigger_effects.type_right;
+			memcpy(data + 2, event->trigger_effects.left, 10);
+			memcpy(data + 12, event->trigger_effects.right, 10);
+			s->data_cb(PL_DATA_TRIGGER_EFFECTS, data, sizeof(data), s->user);
+			break;
+		}
+		case CHIAKI_EVENT_LED_COLOR:
+			if(s->data_cb)
+				s->data_cb(PL_DATA_LED_COLOR, event->led_state, 3, s->user);
+			break;
+		case CHIAKI_EVENT_PLAYER_INDEX:
+			if(s->data_cb)
+				s->data_cb(PL_DATA_PLAYER_INDEX, &event->player_index, 1, s->user);
+			break;
+		case CHIAKI_EVENT_MOTION_RESET:
+			pthread_mutex_lock(&s->controller_mutex);
+			chiaki_orientation_tracker_init(&s->orient_tracker);
+			chiaki_accel_new_zero_set_inactive(&s->accel_zero, false);
+			pthread_mutex_unlock(&s->controller_mutex);
+			if(s->data_cb)
+				s->data_cb(PL_DATA_MOTION_RESET, NULL, 0, s->user);
 			break;
 		case CHIAKI_EVENT_NICKNAME_RECEIVED:
 		{
@@ -189,9 +232,24 @@ static void session_audio_frame_cb(uint8_t *buf, size_t buf_size, void *user)
 		s->audio_frame_cb(buf, buf_size, s->user);
 }
 
+static void session_haptics_frame_cb(uint8_t *buf, size_t buf_size, void *user)
+{
+	PLSession *s = user;
+	const size_t frame_bytes = 2 * sizeof(int16_t);
+	if(!s->haptics_cb || buf_size < frame_bytes || (buf_size % frame_bytes) != 0)
+		return;
+	int16_t samples[512];
+	size_t count = buf_size / sizeof(int16_t);
+	if(count > 512)
+		count = 512;
+	memcpy(samples, buf, count * sizeof(int16_t));
+	s->haptics_cb(samples, count / 2, s->user);
+}
+
 PLSession *pl_session_create(const PLSessionConfig *config,
 		PLLogCb log_cb, PLEventCb event_cb, PLVideoCb video_cb,
 		PLAudioHeaderCb audio_header_cb, PLAudioFrameCb audio_frame_cb,
+		PLHapticsCb haptics_cb, PLDataCb data_cb,
 		void *user, char *err_out, size_t err_out_size)
 {
 	if(err_out && err_out_size)
@@ -210,7 +268,12 @@ PLSession *pl_session_create(const PLSessionConfig *config,
 	s->video_cb = video_cb;
 	s->audio_header_cb = audio_header_cb;
 	s->audio_frame_cb = audio_frame_cb;
+	s->haptics_cb = haptics_cb;
+	s->data_cb = data_cb;
 	s->user = user;
+	pthread_mutex_init(&s->controller_mutex, NULL);
+	chiaki_orientation_tracker_init(&s->orient_tracker);
+	chiaki_accel_new_zero_set_inactive(&s->accel_zero, false);
 	s->log_target.cb = log_cb;
 	s->log_target.user = user;
 	snprintf(s->host, sizeof(s->host), "%s", config->host);
@@ -238,12 +301,12 @@ PLSession *pl_session_create(const PLSessionConfig *config,
 
 	info.video_profile_auto_downgrade = true;
 	info.enable_keyboard = false;
-	info.enable_dualsense = true;
+	info.enable_dualsense = config->dualsense;
 	info.audio_video_disabled = CHIAKI_NONE_DISABLED;
 	info.auto_regist = false;
 	info.holepunch_session = NULL;
 	info.rudp_sock = NULL;
-	info.packet_loss_max = 0.05;
+	info.packet_loss_max = config->packet_loss_max > 0 ? config->packet_loss_max : 0.05;
 	info.enable_idr_on_fec_failure = true;
 
 	ChiakiErrorCode err = chiaki_session_init(&s->session, &info, &s->log);
@@ -251,6 +314,7 @@ PLSession *pl_session_create(const PLSessionConfig *config,
 	{
 		if(err_out)
 			snprintf(err_out, err_out_size, "Session init failed: %s", chiaki_error_string(err));
+		pthread_mutex_destroy(&s->controller_mutex);
 		free(s);
 		return NULL;
 	}
@@ -264,6 +328,11 @@ PLSession *pl_session_create(const PLSessionConfig *config,
 	sink.header_cb = session_audio_header_cb;
 	sink.frame_cb = session_audio_frame_cb;
 	chiaki_session_set_audio_sink(&s->session, &sink);
+	ChiakiAudioSink haptics;
+	memset(&haptics, 0, sizeof(haptics));
+	haptics.user = s;
+	haptics.frame_cb = session_haptics_frame_cb;
+	chiaki_session_set_haptics_sink(&s->session, &haptics);
 	return s;
 }
 
@@ -294,6 +363,7 @@ void pl_session_free(PLSession *s)
 	}
 	if(s->session_inited)
 		chiaki_session_fini(&s->session);
+	pthread_mutex_destroy(&s->controller_mutex);
 	free(s);
 }
 
@@ -302,6 +372,7 @@ void pl_session_set_controller(PLSession *s, uint32_t buttons, uint8_t l2, uint8
 {
 	if(!s || !s->started)
 		return;
+	pthread_mutex_lock(&s->controller_mutex);
 	s->controller.buttons = buttons;
 	s->controller.l2_state = l2;
 	s->controller.r2_state = r2;
@@ -309,7 +380,80 @@ void pl_session_set_controller(PLSession *s, uint32_t buttons, uint8_t l2, uint8
 	s->controller.left_y = left_y;
 	s->controller.right_x = right_x;
 	s->controller.right_y = right_y;
-	chiaki_session_set_controller_state(&s->session, &s->controller);
+	send_controller_locked(s);
+	pthread_mutex_unlock(&s->controller_mutex);
+}
+
+int pl_session_touch_begin(PLSession *s, uint16_t x, uint16_t y)
+{
+	if(!s || !s->started)
+		return -1;
+	pthread_mutex_lock(&s->controller_mutex);
+	int id = chiaki_controller_state_start_touch(&s->controller, x, y);
+	send_controller_locked(s);
+	pthread_mutex_unlock(&s->controller_mutex);
+	return id;
+}
+
+void pl_session_touch_move(PLSession *s, int touch_id, uint16_t x, uint16_t y)
+{
+	if(!s || !s->started || touch_id < 0)
+		return;
+	pthread_mutex_lock(&s->controller_mutex);
+	chiaki_controller_state_set_touch_pos(&s->controller, (uint8_t)touch_id, x, y);
+	send_controller_locked(s);
+	pthread_mutex_unlock(&s->controller_mutex);
+}
+
+void pl_session_touch_end(PLSession *s, int touch_id)
+{
+	if(!s || !s->started || touch_id < 0)
+		return;
+	pthread_mutex_lock(&s->controller_mutex);
+	chiaki_controller_state_stop_touch(&s->controller, (uint8_t)touch_id);
+	send_controller_locked(s);
+	pthread_mutex_unlock(&s->controller_mutex);
+}
+
+void pl_session_set_motion(PLSession *s, bool enabled, float gx, float gy, float gz, float ax, float ay, float az)
+{
+	if(!s || !s->started)
+		return;
+	pthread_mutex_lock(&s->controller_mutex);
+	if(enabled)
+	{
+		s->motion_enabled = true;
+		s->controller.gyro_x = gx;
+		s->controller.gyro_y = gy;
+		s->controller.gyro_z = gz;
+		s->controller.accel_x = ax;
+		s->controller.accel_y = ay;
+		s->controller.accel_z = az;
+		chiaki_orientation_tracker_update(&s->orient_tracker, gx, gy, gz, ax, ay, az,
+				&s->accel_zero, false, (uint32_t)chiaki_time_now_monotonic_us());
+		chiaki_orientation_tracker_apply_to_controller_state(&s->orient_tracker, &s->controller);
+	}
+	else if(s->motion_enabled)
+	{
+		s->motion_enabled = false;
+		s->controller.gyro_x = s->controller.gyro_y = s->controller.gyro_z = 0.0f;
+		s->controller.accel_x = 0.0f;
+		s->controller.accel_y = 1.0f;
+		s->controller.accel_z = 0.0f;
+		s->controller.orient_x = 0.0f;
+		s->controller.orient_y = 0.0f;
+		s->controller.orient_z = 0.0f;
+		s->controller.orient_w = 1.0f;
+	}
+	send_controller_locked(s);
+	pthread_mutex_unlock(&s->controller_mutex);
+}
+
+int pl_session_goto_bed(PLSession *s)
+{
+	if(!s || !s->started)
+		return CHIAKI_ERR_UNINITIALIZED;
+	return (int)chiaki_session_goto_bed(&s->session);
 }
 
 void pl_session_set_login_pin(PLSession *s, const char *pin)

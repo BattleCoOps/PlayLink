@@ -10,7 +10,22 @@ struct PlayLinkApp: App {
 
     var body: some Scene {
         WindowGroup {
+            RootView()
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
+        }
+    }
+}
+
+/// Shows onboarding the first time, then the home screen.
+struct RootView: View {
+    @ObservedObject private var store = Store.shared
+
+    var body: some View {
+        if store.onboardingDone {
             HomeView()
+        } else {
+            OnboardingView()
         }
     }
 }
@@ -90,7 +105,8 @@ struct SystemCheckView: View {
                     Text("Find the IP on your console: Settings > Network > Connection Status. Remote Play must be on: Settings > System > Remote Play.")
                 }
             }
-            .navigationTitle("System check")
+            .navigationTitle("Diagnostics")
+            .themedList()
         .onAppear(perform: refreshControllers)
         .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidConnect)) { _ in refreshControllers() }
         .onReceive(NotificationCenter.default.publisher(for: .GCControllerDidDisconnect)) { _ in refreshControllers() }

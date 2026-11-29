@@ -11,42 +11,207 @@ struct Console: Codable, Identifiable, Equatable {
     var mac: Data
     var registKey: Data // 16 bytes
     var rpKey: Data     // 16 bytes ("morning")
+    /// Address to use away from home (VPN IP, Tailscale IP or a forwarded hostname).
+    var remoteHost: String = ""
+    var lastPlayed: Date?
+
+    init(name: String, host: String, ps5: Bool, mac: Data, registKey: Data, rpKey: Data) {
+        self.name = name
+        self.host = host
+        self.ps5 = ps5
+        self.mac = mac
+        self.registKey = registKey
+        self.rpKey = rpKey
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name)
+        host = try c.decode(String.self, forKey: .host)
+        ps5 = try c.decodeIfPresent(Bool.self, forKey: .ps5) ?? true
+        mac = try c.decodeIfPresent(Data.self, forKey: .mac) ?? Data()
+        registKey = try c.decode(Data.self, forKey: .registKey)
+        rpKey = try c.decode(Data.self, forKey: .rpKey)
+        remoteHost = try c.decodeIfPresent(String.self, forKey: .remoteHost) ?? ""
+        lastPlayed = try c.decodeIfPresent(Date.self, forKey: .lastPlayed)
+    }
+
+    var modelName: String { ps5 ? "PlayStation 5" : "PlayStation 4" }
 }
 
-/// Video quality options sent to the console.
+/// Video, enhancement and session options.
 struct StreamSettings: Codable, Equatable {
     enum Resolution: Int, Codable, CaseIterable, Identifiable {
-        case p720 = 3, p1080 = 4
+        case p360 = 1, p540 = 2, p720 = 3, p1080 = 4
         var id: Int { rawValue }
-        var label: String { self == .p720 ? "720p" : "1080p" }
+        var label: String {
+            switch self {
+            case .p360: return "360p"
+            case .p540: return "540p"
+            case .p720: return "720p"
+            case .p1080: return "1080p"
+            }
+        }
     }
 
     enum Codec: Int, Codable, CaseIterable, Identifiable {
-        case h264 = 0, hevc = 1
+        case h264 = 0, hevc = 1, hevcHDR = 2
         var id: Int { rawValue }
-        var label: String { self == .h264 ? "H.264" : "HEVC" }
+        var label: String {
+            switch self {
+            case .h264: return "H.264"
+            case .hevc: return "HEVC"
+            case .hevcHDR: return "HEVC HDR"
+            }
+        }
     }
 
+    enum Preset: String, Codable, CaseIterable, Identifiable {
+        case lowLatency, balanced, quality, ultra, dataSaver, custom
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .lowLatency: return "Low latency"
+            case .balanced: return "Balanced"
+            case .quality: return "High quality"
+            case .ultra: return "Ultra"
+            case .dataSaver: return "Data saver"
+            case .custom: return "Custom"
+            }
+        }
+        var detail: String {
+            switch self {
+            case .lowLatency: return "720p · 60 fps · H.264 · 8 Mbps"
+            case .balanced: return "1080p · 60 fps · HEVC · 12 Mbps"
+            case .quality: return "1080p · 60 fps · HEVC · 20 Mbps"
+            case .ultra: return "1080p · 60 fps · HEVC · 30 Mbps"
+            case .dataSaver: return "540p · 30 fps · HEVC · 3 Mbps"
+            case .custom: return "Your own settings"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .lowLatency: return "bolt.fill"
+            case .balanced: return "dial.medium.fill"
+            case .quality: return "sparkles"
+            case .ultra: return "crown.fill"
+            case .dataSaver: return "leaf.fill"
+            case .custom: return "slider.horizontal.3"
+            }
+        }
+    }
+
+    enum ExitAction: String, Codable, CaseIterable, Identifiable {
+        case ask, keepOn, rest
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .ask: return "Ask every time"
+            case .keepOn: return "Leave console on"
+            case .rest: return "Put console in rest mode"
+            }
+        }
+    }
+
+    var preset: Preset = .balanced
     var resolution: Resolution = .p1080
     var fps: Int = 60
     var codec: Codec = .hevc
     /// kbps; 0 = console default for the resolution
-    var bitrate: Int = 0
+    var bitrate: Int = 12000
     var frameGeneration = false
     var upscaling = false
     var showStats = true
+    var fillScreen = false
+    var audioEnabled = true
+    var unstableNetworkMode = false
+    var wakeOnConnect = true
+    var exitAction: ExitAction = .ask
+
+    mutating func apply(_ preset: Preset) {
+        self.preset = preset
+        switch preset {
+        case .lowLatency: resolution = .p720; fps = 60; codec = .h264; bitrate = 8000
+        case .balanced: resolution = .p1080; fps = 60; codec = .hevc; bitrate = 12000
+        case .quality: resolution = .p1080; fps = 60; codec = .hevc; bitrate = 20000
+        case .ultra: resolution = .p1080; fps = 60; codec = .hevc; bitrate = 30000
+        case .dataSaver: resolution = .p540; fps = 30; codec = .hevc; bitrate = 3000
+        case .custom: break
+        }
+    }
+
+    var summary: String {
+        "\(resolution.label) · \(fps) fps · \(codec.label) · \(bitrate == 0 ? "Auto" : "\(bitrate / 1000) Mbps")"
+    }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        resolution = try c.decodeIfPresent(Resolution.self, forKey: .resolution) ?? .p1080
-        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? 60
-        codec = try c.decodeIfPresent(Codec.self, forKey: .codec) ?? .hevc
-        bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate) ?? 0
-        frameGeneration = try c.decodeIfPresent(Bool.self, forKey: .frameGeneration) ?? false
-        upscaling = try c.decodeIfPresent(Bool.self, forKey: .upscaling) ?? false
-        showStats = try c.decodeIfPresent(Bool.self, forKey: .showStats) ?? true
+        let d = StreamSettings()
+        preset = try c.decodeIfPresent(Preset.self, forKey: .preset) ?? .custom
+        resolution = try c.decodeIfPresent(Resolution.self, forKey: .resolution) ?? d.resolution
+        fps = try c.decodeIfPresent(Int.self, forKey: .fps) ?? d.fps
+        codec = try c.decodeIfPresent(Codec.self, forKey: .codec) ?? d.codec
+        bitrate = try c.decodeIfPresent(Int.self, forKey: .bitrate) ?? d.bitrate
+        frameGeneration = try c.decodeIfPresent(Bool.self, forKey: .frameGeneration) ?? d.frameGeneration
+        upscaling = try c.decodeIfPresent(Bool.self, forKey: .upscaling) ?? d.upscaling
+        showStats = try c.decodeIfPresent(Bool.self, forKey: .showStats) ?? d.showStats
+        fillScreen = try c.decodeIfPresent(Bool.self, forKey: .fillScreen) ?? d.fillScreen
+        audioEnabled = try c.decodeIfPresent(Bool.self, forKey: .audioEnabled) ?? d.audioEnabled
+        unstableNetworkMode = try c.decodeIfPresent(Bool.self, forKey: .unstableNetworkMode) ?? d.unstableNetworkMode
+        wakeOnConnect = try c.decodeIfPresent(Bool.self, forKey: .wakeOnConnect) ?? d.wakeOnConnect
+        exitAction = try c.decodeIfPresent(ExitAction.self, forKey: .exitAction) ?? d.exitAction
+    }
+}
+
+/// Controller and on-screen control options.
+struct ControlSettings: Codable, Equatable {
+    enum TouchMode: String, Codable, CaseIterable, Identifiable {
+        case auto, always, never
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .auto: return "When no controller"
+            case .always: return "Always"
+            case .never: return "Never"
+            }
+        }
+    }
+
+    var touchMode: TouchMode = .auto
+    var touchOpacity: Double = 0.7
+    var touchScale: Double = 1.0
+    var touchHaptics = true
+    var rumble = true
+    var rumbleStrength: Double = 1.0
+    var adaptiveTriggers = true
+    var lightBar = true
+    var motion = false
+    var swapConfirm = false
+    var invertRightY = false
+    var deadzone: Double = 0.06
+    var chords = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ControlSettings()
+        touchMode = try c.decodeIfPresent(TouchMode.self, forKey: .touchMode) ?? d.touchMode
+        touchOpacity = try c.decodeIfPresent(Double.self, forKey: .touchOpacity) ?? d.touchOpacity
+        touchScale = try c.decodeIfPresent(Double.self, forKey: .touchScale) ?? d.touchScale
+        touchHaptics = try c.decodeIfPresent(Bool.self, forKey: .touchHaptics) ?? d.touchHaptics
+        rumble = try c.decodeIfPresent(Bool.self, forKey: .rumble) ?? d.rumble
+        rumbleStrength = try c.decodeIfPresent(Double.self, forKey: .rumbleStrength) ?? d.rumbleStrength
+        adaptiveTriggers = try c.decodeIfPresent(Bool.self, forKey: .adaptiveTriggers) ?? d.adaptiveTriggers
+        lightBar = try c.decodeIfPresent(Bool.self, forKey: .lightBar) ?? d.lightBar
+        motion = try c.decodeIfPresent(Bool.self, forKey: .motion) ?? d.motion
+        swapConfirm = try c.decodeIfPresent(Bool.self, forKey: .swapConfirm) ?? d.swapConfirm
+        invertRightY = try c.decodeIfPresent(Bool.self, forKey: .invertRightY) ?? d.invertRightY
+        deadzone = try c.decodeIfPresent(Double.self, forKey: .deadzone) ?? d.deadzone
+        chords = try c.decodeIfPresent(Bool.self, forKey: .chords) ?? d.chords
     }
 }
 
@@ -57,13 +222,19 @@ final class Store: ObservableObject {
 
     @Published var consoles: [Console] = [] { didSet { save(consoles, key: "consoles") } }
     @Published var settings = StreamSettings() { didSet { save(settings, key: "streamSettings") } }
+    @Published var controls = ControlSettings() { didSet { save(controls, key: "controlSettings") } }
     /// 8-byte PSN account ID used for pairing.
     @Published var accountID: Data? { didSet { UserDefaults.standard.set(accountID, forKey: "psnAccountID") } }
+    @Published var onboardingDone: Bool { didSet { UserDefaults.standard.set(onboardingDone, forKey: "onboardingDone") } }
 
     private init() {
+        onboardingDone = UserDefaults.standard.bool(forKey: "onboardingDone")
         consoles = load([Console].self, key: "consoles") ?? []
         settings = load(StreamSettings.self, key: "streamSettings") ?? StreamSettings()
+        controls = load(ControlSettings.self, key: "controlSettings") ?? ControlSettings()
         accountID = UserDefaults.standard.data(forKey: "psnAccountID")
+        // People who paired before onboarding existed don't need it.
+        if !consoles.isEmpty { onboardingDone = true }
     }
 
     var accountIDBase64: String? { accountID?.base64EncodedString() }
@@ -72,9 +243,22 @@ final class Store: ObservableObject {
         if let index = consoles.firstIndex(where: { $0.mac == console.mac && !console.mac.isEmpty }) {
             var updated = console
             updated.id = consoles[index].id
+            updated.remoteHost = consoles[index].remoteHost
             consoles[index] = updated
         } else {
             consoles.append(console)
+        }
+    }
+
+    func update(_ console: Console) {
+        if let index = consoles.firstIndex(where: { $0.id == console.id }) {
+            consoles[index] = console
+        }
+    }
+
+    func markPlayed(_ id: UUID) {
+        if let index = consoles.firstIndex(where: { $0.id == id }) {
+            consoles[index].lastPlayed = Date()
         }
     }
 

@@ -91,21 +91,72 @@ struct PairView: View {
     @AppStorage("isPS5") private var ps5 = true
     @State private var pin = ""
     @State private var showSignIn = false
+    @State private var scanning = false
+    @State private var found: [Discovery.Found] = []
+    @State private var scanned = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     if let id = store.accountIDBase64 {
-                        LabeledContent("PSN account", value: id)
+                        LabeledContent {
+                            Text(id).font(.caption.monospaced()).foregroundStyle(Theme.secondaryText)
+                        } label: {
+                            SettingLabel(title: "PSN account", icon: "person.crop.circle.fill.badge.checkmark", color: Theme.ready)
+                        }
                     } else {
-                        Button("Sign in to PSN (required once)") { showSignIn = true }
+                        Button {
+                            showSignIn = true
+                        } label: {
+                            SettingLabel(title: "Sign in to PSN (required once)", icon: "person.crop.circle.badge.plus", color: .blue)
+                        }
                     }
+                } header: {
+                    Text("1 · Account")
                 } footer: {
-                    Text("The PlayStation only pairs with a PSN account ID. PlayLink signs in once to look it up and keeps only the ID.")
+                    Text("The console only pairs with a PSN account ID. PlayLink signs in once to look it up and keeps only the ID.")
                 }
 
                 Section {
+                    Button {
+                        scan()
+                    } label: {
+                        HStack {
+                            SettingLabel(title: scanning ? "Searching…" : "Search this network", icon: "dot.radiowaves.left.and.right", color: Theme.violet)
+                            if scanning {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(scanning)
+
+                    ForEach(found) { console in
+                        Button {
+                            host = console.ip
+                            ps5 = console.ps5
+                            Theme.haptic()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(console.name).foregroundStyle(.white)
+                                    Text("\(console.ip) · \(console.ps5 ? "PS5" : "PS4") · \(console.ready ? "On" : "Rest mode")")
+                                        .font(.caption).foregroundStyle(Theme.secondaryText)
+                                }
+                                Spacer()
+                                if host == console.ip {
+                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                                }
+                            }
+                        }
+                    }
+                    if scanned && found.isEmpty && !scanning {
+                        Text("No consoles answered. Make sure it's on (or in rest mode with network features enabled) and allow Local Network access, or type the IP below.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+
                     TextField("Console IP, e.g. 192.168.1.50", text: $host)
                         .keyboardType(.decimalPad)
                     Picker("Console", selection: $ps5) {
@@ -113,13 +164,20 @@ struct PairView: View {
                         Text("PS4").tag(false)
                     }
                     .pickerStyle(.segmented)
-                    TextField("8-digit PIN from the TV", text: $pin)
+                } header: {
+                    Text("2 · Console")
+                }
+
+                Section {
+                    TextField("8-digit PIN", text: $pin)
                         .keyboardType(.numberPad)
-                        .font(.title3.monospacedDigit())
+                        .font(.system(.title2, design: .monospaced).weight(.semibold))
+                } header: {
+                    Text("3 · PIN")
                 } footer: {
                     Text(ps5
-                         ? "On the PS5: Settings > System > Remote Play > Pair Device. Keep that screen open."
-                         : "On the PS4: Settings > Remote Play Connection Settings > Add Device. Keep that screen open.")
+                         ? "On the PS5: Settings → System → Remote Play → Pair Device. Keep that screen open while pairing."
+                         : "On the PS4: Settings → Remote Play Connection Settings → Add Device. Keep that screen open while pairing.")
                 }
 
                 Section {
@@ -128,7 +186,7 @@ struct PairView: View {
                         model.start(host: host.trimmingCharacters(in: .whitespaces), ps5: ps5, pin: code, accountID: account)
                     } label: {
                         HStack {
-                            Text("Pair")
+                            Text("Pair").font(.headline)
                             if model.state == .pairing {
                                 Spacer()
                                 ProgressView()
@@ -139,8 +197,8 @@ struct PairView: View {
 
                     switch model.state {
                     case .success(let name):
-                        Label("Paired with \(name)", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                        Label("Paired with \(name). You're ready to play!", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Theme.ready)
                     case .failed(let message):
                         Text(message).foregroundStyle(.red)
                     default:
@@ -148,6 +206,7 @@ struct PairView: View {
                     }
                 }
             }
+            .themedList()
             .navigationTitle("Pair a console")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -156,6 +215,30 @@ struct PairView: View {
                 }
             }
             .sheet(isPresented: $showSignIn) { PSNSignInView() }
+            .onChange(of: model.state) { _, state in
+                if case .success = state {
+                    Store.shared.onboardingDone = true
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        dismiss()
+                    }
+                }
+            }
+            .task { if found.isEmpty { scan() } }
+        }
+    }
+
+    private func scan() {
+        scanning = true
+        Task {
+            let results = await Task.detached { Discovery.scanSubnet() }.value
+            found = results
+            scanned = true
+            scanning = false
+            if host.isEmpty, let first = results.first {
+                host = first.ip
+                ps5 = first.ps5
+            }
         }
     }
 }

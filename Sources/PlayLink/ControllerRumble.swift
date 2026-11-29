@@ -7,11 +7,30 @@ final class ControllerRumble: @unchecked Sendable {
     private var engines: [CHHapticEngine] = []
     private var players: [CHHapticAdvancedPatternPlayer?] = []
     private var levels: [UInt8] = []
+    /// 0–2: scales everything sent to the motors.
+    var strength: Double = 1.0
+    var enabled = true
 
-    func attach(_ controller: GCController?) {
+    /// Uses the controller's motors, or the iPhone's own Taptic Engine when there's no controller.
+    func attach(_ controller: GCController?, fallbackToDevice: Bool = true) {
         queue.async { [weak self] in
             self?.stopAll()
-            guard let self, let haptics = controller?.haptics else { return }
+            guard let self else { return }
+            guard let haptics = controller?.haptics else {
+                if fallbackToDevice && CHHapticEngine.capabilitiesForHardware().supportsHaptics,
+                   let engine = try? CHHapticEngine() {
+                    engine.playsHapticsOnly = true
+                    engine.isAutoShutdownEnabled = false
+                    engine.resetHandler = { [weak engine] in try? engine?.start() }
+                    if (try? engine.start()) != nil {
+                        self.engines = [engine]
+                        self.players = [nil]
+                        self.levels = [0]
+                        LogStore.shared.add("Rumble: iPhone haptics")
+                    }
+                }
+                return
+            }
             let supported = haptics.supportedLocalities
             let localities: [GCHapticsLocality] =
                 supported.contains(.leftHandle) && supported.contains(.rightHandle)
@@ -39,7 +58,10 @@ final class ControllerRumble: @unchecked Sendable {
     func set(left: UInt8, right: UInt8) {
         queue.async { [weak self] in
             guard let self, !self.engines.isEmpty else { return }
-            let values: [UInt8] = self.engines.count >= 2 ? [left, right] : [max(left, right)]
+            let scale = self.enabled ? self.strength : 0
+            func scaled(_ v: UInt8) -> UInt8 { UInt8(max(0, min(255, Double(v) * scale))) }
+            let l = scaled(left), r = scaled(right)
+            let values: [UInt8] = self.engines.count >= 2 ? [l, r] : [max(l, r)]
             for (index, value) in values.enumerated() where index < self.engines.count {
                 self.apply(value, at: index)
             }

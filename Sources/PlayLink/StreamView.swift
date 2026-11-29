@@ -1,17 +1,19 @@
 import AVFoundation
+import ChiakiLib
 import SwiftUI
 
-/// Full-screen player for a Remote Play session.
+/// Full-screen Remote Play player with the in-stream HUD.
 struct StreamView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var session: StreamSession
-    let wake: Bool
-    @State private var showControls = true
+    @ObservedObject private var store = Store.shared
+    @State private var showHUD = true
     @State private var loginPIN = ""
+    @State private var confirmExit = false
+    @State private var hudTask: Task<Void, Never>?
 
-    init(console: Console, wake: Bool) {
+    init(console: Console) {
         _session = StateObject(wrappedValue: StreamSession(console: console))
-        self.wake = wake
     }
 
     var body: some View {
@@ -20,107 +22,323 @@ struct StreamView: View {
             VideoLayerView(layer: session.displayLayer)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
-                .onTapGesture { withAnimation { showControls.toggle() } }
+                .onTapGesture { toggleHUD() }
+
+            if session.status == .streaming && session.showTouchControls {
+                VirtualControllerOverlay(pad: session.virtualPad,
+                                         opacity: store.controls.touchOpacity,
+                                         scale: store.controls.touchScale)
+                    .ignoresSafeArea()
+            }
 
             if session.status != .streaming {
-                statusOverlay
+                ConnectionCard(session: session) { close(rest: false) }
             }
 
-            if !session.stats.isEmpty {
-                VStack {
-                    HStack {
-                        Spacer()
-                        Text(session.stats)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(.black.opacity(0.5), in: Capsule())
-                    }
-                    Spacer()
-                }
-                .padding(.top, showControls ? 56 : 8)
-                .padding(.trailing, 12)
-                .allowsHitTesting(false)
+            if store.settings.showStats && session.status == .streaming {
+                StatsOverlay(stats: session.stats)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.leading, session.showTouchControls ? 150 : 14)
+                    .padding(.top, 10)
+                    .allowsHitTesting(false)
             }
 
-            if showControls {
-                VStack {
-                    HStack {
-                        Button {
-                            session.stop()
-                            dismiss()
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.headline)
-                                .padding(12)
-                                .background(.ultraThinMaterial, in: Circle())
-                        }
-                        Spacer()
-                        Text(session.controllerName ?? "No controller")
-                            .font(.caption)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
+            if showHUD || session.showTouchControls {
+                HUDBar(session: session, onMenu: { session.showMenu = true }, onClose: requestExit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 8)
+                    .transition(.opacity)
+            }
+
+            if let toast = session.toast {
+                Text(toast)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 70)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: toast) {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        withAnimation { session.toast = nil }
                     }
-                    Spacer()
-                }
-                .padding()
-                .transition(.opacity)
             }
         }
+        .preferredColorScheme(.dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .onAppear {
             Orientation.set(.landscape)
-            session.start(wake: wake)
-            Task {
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                withAnimation { showControls = false }
-            }
+            session.start()
+            scheduleHUDHide()
         }
         .onDisappear {
             session.stop()
             Orientation.set(.portrait)
         }
-        .alert("Console passcode", isPresented: $session.needsLoginPIN) {
-            TextField("Passcode", text: $loginPIN)
+        .onChange(of: session.status) { _, status in
+            if case .streaming = status { scheduleHUDHide() }
+        }
+        .sheet(isPresented: $session.showMenu) {
+            StreamMenu(session: session, onDisconnect: { rest in
+                session.showMenu = false
+                close(rest: rest)
+            })
+            .presentationDetents([.medium, .large])
+            .presentationBackground(.ultraThinMaterial)
+            .preferredColorScheme(.dark)
+        }
+        .confirmationDialog("Leave \(session.console.name)?", isPresented: $confirmExit, titleVisibility: .visible) {
+            Button("Disconnect") { close(rest: false) }
+            Button("Disconnect and put in rest mode") { close(rest: true) }
+            Button("Keep playing", role: .cancel) {}
+        }
+        .alert(session.loginPINWasWrong ? "Wrong passcode" : "Console passcode", isPresented: $session.needsLoginPIN) {
+            SecureField("Passcode", text: $loginPIN)
                 .keyboardType(.numberPad)
-            Button("Send") { session.submitLoginPIN(loginPIN) }
-            Button("Cancel", role: .cancel) {
-                session.stop()
-                dismiss()
-            }
+            Button("Send") { session.submitLoginPIN(loginPIN); loginPIN = "" }
+            Button("Cancel", role: .cancel) { close(rest: false) }
         } message: {
-            Text("Your PS5 user has a login passcode. Enter it to continue.")
+            Text("Your PlayStation user has a login passcode. Enter it to continue.")
         }
     }
 
-    @ViewBuilder
-    private var statusOverlay: some View {
-        VStack(spacing: 12) {
+    private func toggleHUD() {
+        withAnimation(.easeInOut(duration: 0.2)) { showHUD.toggle() }
+        if showHUD { scheduleHUDHide() }
+    }
+
+    private func scheduleHUDHide() {
+        hudTask?.cancel()
+        hudTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled, case .streaming = session.status else { return }
+            withAnimation(.easeInOut(duration: 0.3)) { showHUD = false }
+        }
+    }
+
+    private func requestExit() {
+        guard case .streaming = session.status else { close(rest: false); return }
+        switch store.settings.exitAction {
+        case .ask: confirmExit = true
+        case .keepOn: close(rest: false)
+        case .rest: close(rest: true)
+        }
+    }
+
+    private func close(rest: Bool) {
+        session.disconnect(rest: rest)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (rest ? 0.7 : 0)) { dismiss() }
+    }
+}
+
+// MARK: - HUD
+
+private struct HUDBar: View {
+    @ObservedObject var session: StreamSession
+    let onMenu: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            hudButton("xmark", action: onClose)
+            hudButton("camera.fill") { session.takeScreenshot() }
+            hudButton("slider.horizontal.3", action: onMenu)
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Theme.cardBorder, lineWidth: 1))
+    }
+
+    private func hudButton(_ icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.08), in: Circle())
+        }
+    }
+}
+
+private struct StatsOverlay: View {
+    let stats: StreamStats
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Text(stats.fpsOut != stats.fpsIn && stats.fpsOut > 0 ? "\(stats.fpsIn)→\(stats.fpsOut) fps" : "\(stats.fpsIn) fps")
+                    .foregroundStyle(stats.fpsOut > stats.fpsIn ? Theme.accent : .white)
+                Text(String(format: "%.1f Mbps", stats.mbps))
+            }
+            Text("\(stats.width)×\(stats.height) · \(stats.codec) · \(stats.route)")
+                .foregroundStyle(.white.opacity(0.7))
+            if !stats.mode.isEmpty {
+                Text(stats.mode).foregroundStyle(Theme.accent)
+            }
+        }
+        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+/// Shown while locating, waking, connecting, or after the session ends.
+private struct ConnectionCard: View {
+    @ObservedObject var session: StreamSession
+    let onClose: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
             switch session.status {
-            case .connecting:
-                ProgressView().tint(.white)
-                Text("Connecting to \(session.console.name)…")
+            case .locating:
+                ProgressView().tint(Theme.accent).scaleEffect(1.3)
+                Text("Looking for \(session.console.name)…").font(.headline)
             case .waking:
-                ProgressView().tint(.white)
-                Text("Waking \(session.console.name)…")
+                Image(systemName: "power").font(.system(size: 34, weight: .semibold)).foregroundStyle(Theme.standby)
+                    .symbolEffect(.pulse)
+                Text("Waking \(session.console.name)…").font(.headline)
+                Text("This can take up to 30 seconds.").font(.caption).foregroundStyle(Theme.secondaryText)
+            case .connecting:
+                ProgressView().tint(Theme.accent).scaleEffect(1.3)
+                Text("Connecting…").font(.headline)
+                Text(Store.shared.settings.summary).font(.caption).foregroundStyle(Theme.secondaryText)
             case .ended(let reason):
-                Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle)
-                Text(reason).multilineTextAlignment(.center)
-                Button("Close") { dismiss() }
-                    .buttonStyle(.borderedProminent)
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 34)).foregroundStyle(Theme.standby)
+                Text(reason).font(.headline).multilineTextAlignment(.center)
+                Text("Logs in Settings have the details.").font(.caption).foregroundStyle(Theme.secondaryText)
             case .streaming:
                 EmptyView()
             }
+            Button(session.status == .streaming ? "Close" : (isEnded ? "Close" : "Cancel"), action: onClose)
+                .buttonStyle(GlassButtonStyle())
         }
         .foregroundStyle(.white)
-        .padding(24)
-        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
-        .padding()
+        .padding(28)
+        .frame(maxWidth: 380)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Theme.cardBorder, lineWidth: 1))
+    }
+
+    private var isEnded: Bool {
+        if case .ended = session.status { return true }
+        return false
     }
 }
+
+// MARK: - In-stream menu
+
+private struct StreamMenu: View {
+    @ObservedObject var session: StreamSession
+    @ObservedObject var store = Store.shared
+    let onDisconnect: (Bool) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    section("Console buttons") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {
+                            tile("PS", icon: "circle.circle") { session.press(CHIAKI_CONTROLLER_BUTTON_PS) }
+                            tile("Create", icon: "square.and.arrow.up") { session.press(CHIAKI_CONTROLLER_BUTTON_SHARE) }
+                            tile("Options", icon: "line.3.horizontal") { session.press(CHIAKI_CONTROLLER_BUTTON_OPTIONS) }
+                            tile("Touchpad", icon: "rectangle.and.hand.point.up.left") { session.press(CHIAKI_CONTROLLER_BUTTON_TOUCHPAD) }
+                            tile("Screenshot", icon: "camera.fill") {
+                                session.showMenu = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { session.takeScreenshot() }
+                            }
+                        }
+                    }
+
+                    section("Enhancements") {
+                        VStack(spacing: 0) {
+                            Toggle(isOn: $session.frameGeneration) {
+                                SettingLabel(title: "Frame generation", icon: "film.stack", color: Theme.violet)
+                            }
+                            .onChange(of: session.frameGeneration) { _, _ in session.applyEnhancements() }
+                            .disabled(!Capabilities.frameInterpolation)
+                            Divider().padding(.vertical, 8)
+                            Toggle(isOn: $session.upscaling) {
+                                SettingLabel(title: "Upscaling", icon: "arrow.up.left.and.arrow.down.right", color: Theme.accent)
+                            }
+                            .onChange(of: session.upscaling) { _, _ in session.applyEnhancements() }
+                            .disabled(!Capabilities.superResolution && !Capabilities.frameInterpolation)
+                        }
+                        .card(padding: 14)
+                    }
+
+                    section("Display") {
+                        VStack(spacing: 0) {
+                            Toggle(isOn: $session.fillScreen) {
+                                SettingLabel(title: "Fill screen", icon: "rectangle.expand.vertical", color: .orange)
+                            }
+                            Divider().padding(.vertical, 8)
+                            Toggle(isOn: $store.settings.showStats) {
+                                SettingLabel(title: "Performance overlay", icon: "speedometer", color: .green)
+                            }
+                            Divider().padding(.vertical, 8)
+                            Picker(selection: $store.controls.touchMode) {
+                                ForEach(ControlSettings.TouchMode.allCases) { Text($0.label).tag($0) }
+                            } label: {
+                                SettingLabel(title: "On-screen controls", icon: "hand.tap.fill", color: .pink)
+                            }
+                        }
+                        .card(padding: 14)
+                    }
+
+                    if let name = session.controllerName {
+                        Label("\(name) connected", systemImage: "gamecontroller.fill")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondaryText)
+                    }
+
+                    VStack(spacing: 10) {
+                        Button("Disconnect") { onDisconnect(false) }
+                            .buttonStyle(PrimaryButtonStyle())
+                        Button("Disconnect & rest mode") { onDisconnect(true) }
+                            .buttonStyle(GlassButtonStyle())
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle(session.console.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Resume") { session.showMenu = false }
+                }
+            }
+        }
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.secondaryText)
+            content()
+        }
+    }
+
+    private func tile(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 20, weight: .semibold))
+                Text(title).font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .card(padding: 8)
+        }
+    }
+}
+
+// MARK: - Video layer
 
 /// Hosts the AVSampleBufferDisplayLayer.
 struct VideoLayerView: UIViewRepresentable {

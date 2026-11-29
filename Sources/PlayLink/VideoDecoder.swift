@@ -13,6 +13,12 @@ final class VideoDecoder: @unchecked Sendable {
     private var customAttributes: [String: Any]?
 
     private let hevc: Bool
+    /// Decode to 10-bit so HDR survives (HEVC HDR streams).
+    var hdr = false
+    private(set) var width = 0
+    private(set) var height = 0
+    private let resetLock = NSLock()
+    private var resetRequested = false
     private var formatDescription: CMVideoFormatDescription?
     private var session: VTDecompressionSession?
     private var parameterSets: [Data] = []
@@ -33,8 +39,25 @@ final class VideoDecoder: @unchecked Sendable {
         session = nil
     }
 
+    /// Rebuilds the decoder on the next frame (used when enhancements change mid-stream).
+    func requestReset() {
+        resetLock.lock()
+        resetRequested = true
+        resetLock.unlock()
+    }
+
     /// Decodes one Annex-B access unit. Returns false if a new keyframe is needed.
     func decode(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        resetLock.lock()
+        let reset = resetRequested
+        resetRequested = false
+        resetLock.unlock()
+        if reset {
+            invalidate()
+            preparedSize = nil
+            customAttributes = nil
+        }
+
         let nals = Self.splitAnnexB(bytes)
         guard !nals.isEmpty else { return false }
 
@@ -117,12 +140,14 @@ final class VideoDecoder: @unchecked Sendable {
 
     private func makeSession(_ format: CMVideoFormatDescription) -> Bool {
         var attributes: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+            kCVPixelBufferPixelFormatTypeKey as String: hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
             kCVPixelBufferMetalCompatibilityKey as String: true,
         ]
         let dims = CMVideoFormatDescriptionGetDimensions(format)
         let size = (Int(dims.width), Int(dims.height))
+        width = size.0
+        height = size.1
         if preparedSize == nil || preparedSize! != size {
             preparedSize = size
             customAttributes = outputAttributes?(size.0, size.1)
