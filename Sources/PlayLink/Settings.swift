@@ -22,7 +22,7 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .sheet(isPresented: $showSignIn) { PSNSignInView() }
+            .sheet(isPresented: $showSignIn) { PSNSocialSignInView() }
         }
     }
 
@@ -173,7 +173,7 @@ struct SettingsView: View {
             Text("PlayLink keeps only your account ID, which the console needs for pairing. It never stores your password.")
         }
         .confirmationDialog("Sign out of PSN?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { store.accountID = nil }
+            Button("Sign out", role: .destructive) { Task { await SocialStore.shared.signOut() } }
         } message: {
             Text("You'll need to sign in again to pair or play.")
         }

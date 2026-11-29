@@ -29,7 +29,7 @@ struct OnboardingView: View {
             }
         }
         .foregroundStyle(.white)
-        .sheet(isPresented: $showSignIn) { PSNSignInView() }
+        .sheet(isPresented: $showSignIn) { PSNSocialSignInView() }
         .sheet(isPresented: $showPair) { PairView() }
     }
 

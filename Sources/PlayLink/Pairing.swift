@@ -214,7 +214,7 @@ struct PairView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(isPresented: $showSignIn) { PSNSignInView() }
+            .sheet(isPresented: $showSignIn) { PSNSocialSignInView() }
             .onChange(of: model.state) { _, state in
                 if case .success = state {
                     Store.shared.onboardingDone = true

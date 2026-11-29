@@ -73,7 +73,7 @@ struct ConnectPSNPrompt: View {
                 .font(.subheadline)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.secondaryText)
-            Button("Connect PSN account") { showSignIn = true }
+            Button("Sign in to PSN") { showSignIn = true }
                 .buttonStyle(PrimaryButtonStyle())
             Text("Uses Sony's own sign-in page. PlayLink stores a sign-in token in your iPhone's Keychain, never your password.")
                 .font(.caption)

@@ -475,13 +475,22 @@ final class SocialStore: ObservableObject {
         do {
             try await client.signIn(code: code)
             signedIn = true
+            // One sign-in covers everything: save the account ID used for pairing right away.
+            if let id = try? await client.myAccountID(), let value = UInt64(id) {
+                let bytes = withUnsafeBytes(of: value.littleEndian) { Data($0) }
+                Store.shared.updateActiveIdentity(onlineId: nil, avatarURL: nil, accountID: bytes)
+                LogStore.shared.add("PSN signed in")
+            }
             await refreshAll()
         } catch {
             self.error = error.localizedDescription
+            LogStore.shared.add("PSN sign-in failed: \(error.localizedDescription)", level: 1)
         }
     }
 
+    /// Signs the active profile out of PSN entirely (Remote Play and social).
     func signOut() async {
+        Store.shared.signOutActive()
         await client.signOut()
         signedIn = false
         me = nil
@@ -551,6 +560,7 @@ final class SocialStore: ObservableObject {
 struct PSNSocialSignInView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var working = false
+    @State private var showLegacy = false
 
     var body: some View {
         NavigationStack {
@@ -568,10 +578,22 @@ struct PSNSocialSignInView: View {
                         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
-            .navigationTitle("Connect PSN account")
+            .navigationTitle("Sign in to PSN")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Remote Play-only sign-in") { showLegacy = true }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
+            }
+            .sheet(isPresented: $showLegacy, onDismiss: {
+                if Store.shared.accountID != nil { dismiss() }
+            }) {
+                PSNSignInView()
             }
         }
     }

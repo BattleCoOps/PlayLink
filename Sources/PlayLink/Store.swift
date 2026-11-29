@@ -300,11 +300,12 @@ final class Store: ObservableObject {
         LogStore.shared.add("Switched to profile \(profile.name)")
     }
 
+    /// Adds a profile. It only becomes active when you switch to it.
     @discardableResult
-    func addProfile(named name: String) -> Profile {
+    func addProfile(named name: String, switchTo: Bool = false) -> Profile {
         let profile = Profile(name: name.isEmpty ? "Player \(profiles.count + 1)" : name)
         profiles.append(profile)
-        switchProfile(to: profile.id)
+        if switchTo { switchProfile(to: profile.id) }
         return profile
     }
 
@@ -313,10 +314,26 @@ final class Store: ObservableObject {
         profiles[index].name = name
     }
 
+    /// Deletes a profile with its sign-in and paired consoles. Deleting the active
+    /// profile switches to another one; deleting the last one leaves a fresh "Player 1".
     func deleteProfile(_ id: UUID) {
-        guard profiles.count > 1, id != activeProfileID else { return }
-        profiles.removeAll { $0.id == id }
+        guard profiles.contains(where: { $0.id == id }) else { return }
+        if profiles.count == 1 {
+            let fresh = Profile(name: "Player 1")
+            switching = true
+            profiles = [fresh]
+            activeProfileID = fresh.id
+            consoles = []
+            accountID = nil
+            switching = false
+        } else {
+            if id == activeProfileID, let other = profiles.first(where: { $0.id != id }) {
+                switchProfile(to: other.id)
+            }
+            profiles.removeAll { $0.id == id }
+        }
         PSNSocialAuth.deleteTokens(for: id)
+        LogStore.shared.add("Deleted a profile")
     }
 
     /// Saves PSN details (from the social sign-in) on the active profile.
@@ -325,7 +342,17 @@ final class Store: ObservableObject {
             if let onlineId { $0.onlineId = onlineId }
             if let avatarURL { $0.avatarURL = avatarURL }
         }
-        if self.accountID == nil, let accountID { self.accountID = accountID }
+        // The PSN sign-in is the source of truth for the account used to pair and play.
+        if let accountID, accountID != self.accountID { self.accountID = accountID }
+    }
+
+    /// Signs the active profile out of PSN completely.
+    func signOutActive() {
+        accountID = nil
+        syncActive {
+            $0.onlineId = nil
+            $0.avatarURL = nil
+        }
     }
 
     // MARK: Consoles

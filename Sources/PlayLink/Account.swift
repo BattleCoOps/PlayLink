@@ -10,6 +10,7 @@ struct AccountView: View {
     @State private var renaming: Profile?
     @State private var renameText = ""
     @State private var confirmSignOut = false
+    @State private var deleting: Profile?
 
     var body: some View {
         NavigationStack {
@@ -18,8 +19,10 @@ struct AccountView: View {
                     if social.signedIn {
                         profileHeader
                     } else {
-                        ConnectPSNPrompt(title: "Your PlayStation profile",
-                                         detail: "Connect your PSN account to see your profile, friends, messages and recently played games.")
+                        ConnectPSNPrompt(title: store.accountID == nil ? "Sign in to PSN" : "Finish signing in",
+                                         detail: store.accountID == nil
+                                            ? "One sign-in sets up Remote Play pairing plus your profile, friends, messages and recently played games."
+                                            : "Your account still works for Remote Play. Version 1.0.1 added friends and messages, which need you to sign in to PSN once more.")
                             .listRowInsets(EdgeInsets())
                     }
                 }
@@ -46,26 +49,59 @@ struct AccountView: View {
 
                 Section {
                     ForEach(store.profiles) { profile in
-                        Button {
-                            store.switchProfile(to: profile.id)
-                            Theme.haptic()
-                        } label: {
-                            HStack(spacing: 12) {
-                                AvatarView(url: profile.avatarURL.flatMap(URL.init(string:)), name: profile.name, size: 40)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(profile.name).foregroundStyle(.white)
-                                    Text(profileDetail(profile)).font(.caption).foregroundStyle(Theme.secondaryText)
+                        HStack(spacing: 12) {
+                            Button {
+                                store.switchProfile(to: profile.id)
+                                Theme.haptic()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AvatarView(url: profile.avatarURL.flatMap(URL.init(string:)), name: profile.name, size: 40)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(profile.name).foregroundStyle(.white)
+                                            if profile.id == store.activeProfileID {
+                                                Text("ACTIVE")
+                                                    .font(.system(size: 9, weight: .bold))
+                                                    .foregroundStyle(Theme.navy)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 2)
+                                                    .background(Theme.accent, in: Capsule())
+                                            }
+                                        }
+                                        Text(profileDetail(profile)).font(.caption).foregroundStyle(Theme.secondaryText)
+                                    }
+                                    Spacer()
                                 }
-                                Spacer()
-                                if profile.id == store.activeProfileID {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Menu {
+                                if profile.id != store.activeProfileID {
+                                    Button { store.switchProfile(to: profile.id) } label: {
+                                        Label("Switch to this profile", systemImage: "arrow.left.arrow.right")
+                                    }
                                 }
+                                Button {
+                                    renameText = profile.name
+                                    renaming = profile
+                                } label: {
+                                    Label("Rename", systemImage: "pencil")
+                                }
+                                Button(role: .destructive) {
+                                    deleting = profile
+                                } label: {
+                                    Label("Delete profile", systemImage: "trash")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .font(.title3)
+                                    .foregroundStyle(Theme.secondaryText)
+                                    .frame(width: 36, height: 36)
                             }
                         }
                         .swipeActions {
-                            if profile.id != store.activeProfileID {
-                                Button("Delete", role: .destructive) { store.deleteProfile(profile.id) }
-                            }
+                            Button("Delete", role: .destructive) { deleting = profile }
                             Button("Rename") {
                                 renameText = profile.name
                                 renaming = profile
@@ -84,7 +120,7 @@ struct AccountView: View {
                 } header: {
                     Text("Profiles")
                 } footer: {
-                    Text("Each profile has its own PSN account and paired consoles. Swipe a profile to rename or delete it.")
+                    Text("Each profile has its own PSN account and paired consoles. Tap a profile to switch to it, or use ⋯ to rename or delete it.")
                 }
 
                 Section {
@@ -93,11 +129,11 @@ struct AccountView: View {
                     } label: {
                         SettingLabel(title: "Settings", icon: "gearshape.fill", color: .gray)
                     }
-                    if social.signedIn {
+                    if social.signedIn || store.accountID != nil {
                         Button(role: .destructive) {
                             confirmSignOut = true
                         } label: {
-                            SettingLabel(title: "Disconnect PSN account", icon: "rectangle.portrait.and.arrow.right", color: .red)
+                            SettingLabel(title: "Sign out of PSN", icon: "rectangle.portrait.and.arrow.right", color: .red)
                         }
                     }
                 }
@@ -110,10 +146,25 @@ struct AccountView: View {
             .sheet(isPresented: $showSettings) { SettingsView() }
             .alert("New profile", isPresented: $showNewProfile) {
                 TextField("Name", text: $newProfileName)
+                Button("Create and switch") {
+                    store.addProfile(named: newProfileName.trimmingCharacters(in: .whitespaces), switchTo: true)
+                }
                 Button("Create") { store.addProfile(named: newProfileName.trimmingCharacters(in: .whitespaces)) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("You'll sign in to PSN and pair consoles for the new profile.")
+                Text("A new profile starts signed out with no consoles. Sign in to PSN and pair consoles after switching to it.")
+            }
+            .confirmationDialog(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible) {
+                Button("Delete profile", role: .destructive) {
+                    if let deleting { store.deleteProfile(deleting.id) }
+                    deleting = nil
+                }
+                Button("Cancel", role: .cancel) { deleting = nil }
+            } message: {
+                Text(store.profiles.count == 1
+                     ? "This removes its PSN sign-in and paired consoles, and leaves a fresh empty profile."
+                     : "This removes its PSN sign-in and paired consoles from this iPhone.")
             }
             .alert("Rename profile", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Name", text: $renameText)
@@ -123,12 +174,16 @@ struct AccountView: View {
                 }
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
-            .confirmationDialog("Disconnect PSN account?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-                Button("Disconnect", role: .destructive) { Task { await social.signOut() } }
+            .confirmationDialog("Sign out of PSN?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                Button("Sign out", role: .destructive) { Task { await social.signOut() } }
             } message: {
-                Text("Friends and messages will be hidden. Your paired consoles stay.")
+                Text("This profile's paired consoles stay, but you'll need to sign in again to play, see friends or send messages.")
             }
         }
+    }
+
+    private var deleteTitle: String {
+        "Delete \(deleting?.name ?? "profile")?"
     }
 
     private func profileDetail(_ profile: Profile) -> String {
